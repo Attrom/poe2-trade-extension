@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "PoE2 Trade Mod Filter",
+  "version": "1.2.0",
+  "description": "Category modifier groups and tier picker for the PoE2 trade site.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.pathofexile.com/trade2/*"
+      ],
+      "js": [
+        "mods.js",
+        "main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.pathofexile.com/trade2/*"
+      ],
+      "css": [
+        "style.css"
+      ]
+    }
+  ]
+}

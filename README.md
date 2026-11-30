@@ -1,0 +1,39 @@
+# PoE2 Trade Mod Filter
+
+Browser extension (Chrome, Brave, Edge) for the Path of Exile 2 trade site, [pathofexile.com/trade2](https://www.pathofexile.com/trade2).
+
+## Features
+
+- **Mod groups per item category.** With an Item Category selected, "+ Add Stat Filter" gets groups at the top listing every stat that can roll on that category: Base Prefix, Base Suffix, Other Prefix, Other Suffix (essence, desecrated and other special mods) and Other (corruption enchants and augments).
+- **Mod groups per base.** With an item base selected (or a unique, through its base), the groups only list stats that base can roll. For example, a Champion Helm (str/dex) gets no energy shield mods, and element-locked wands and staves only get their own element.
+- **Tier picker.** Stat filter rows get a Tier button that fills MIN for the chosen tier, including "(Local)" stats. Inclusive uses the tier's lowest roll; Strict starts just above the best roll of every lower tier.
+- **Taller dropdowns.** Stat dropdowns use 75% of the window height instead of 300px.
+
+## Install
+
+1. Download this repository (Code > Download ZIP) and unzip it somewhere permanent.
+2. Open `chrome://extensions` (or `brave://extensions`, `edge://extensions`).
+3. Turn on Developer mode.
+4. Click "Load unpacked" and pick the folder that contains `manifest.json`.
+5. Refresh the trade site.
+
+After pulling changes, press the reload icon on the extension card and refresh the trade tab.
+
+## Updating mod data
+
+```
+python tools/build_data.py
+```
+
+This rewrites `mods.js` from the poe2db item-class pages listed on [poe2db.tw/us/Modifiers](https://poe2db.tw/us/Modifiers), plus game spawn weights from [repoe-fork](https://repoe-fork.github.io/poe2/) for base-specific exclusions. Downloads are cached in `tools/cache/` for 24 hours. New poe2db pages are printed as "unused pages" and need adding to the `CAT` map in the script.
+
+Stats are matched against the trade site's own stat list in the browser at runtime, so renamed trade stats are picked up without a rebuild.
+
+## Notes
+
+- Parent categories (Any Weapon, Any Armour, ...) show the union of their child categories. Tiers are only offered for a single category or base.
+- Unarmed, fishing rods, gems and currency have no poe2db mod pool, so no groups appear for them.
+
+## Credits
+
+Mod data from [poe2db.tw](https://poe2db.tw) and [repoe-fork](https://github.com/repoe-fork/repoe-fork). This project is not affiliated with or endorsed by Grinding Gear Games.
