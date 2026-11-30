@@ -1,5 +1,7 @@
 (() => {
   'use strict';
+  if (window.__pmfMain) return; // another copy of the extension is already running on this page
+  window.__pmfMain = true;
   const DATA = window.__PMF || { L: [], F: [], P: [], C: {}, B: {} };
   const KINDS = 'EDCR';
   const GROUP_PREFIX = 'pmf-';
@@ -97,8 +99,8 @@
   function wantsLocal(line, lf, cat) {
     if (lf === 1) return true;
     if (lf === 0) return false;
-    if (/^weapon\./.test(cat)) return true;
-    return /^armour\./.test(cat) && cat !== 'armour.quiver' && /armour|evasion|energy shield|block|ward/i.test(line);
+    if (/^weapon(\.|$)/.test(cat)) return true;
+    return /^armour(\.|$)/.test(cat) && cat !== 'armour.quiver' && /armour|evasion|energy shield|block|ward/i.test(line);
   }
 
   function pick(line, kind, preferLocal) {
@@ -166,10 +168,57 @@
   }
 
   function onPointer(ev) {
-    const el = ev.target.closest && ev.target.closest('.filter-select-mutate');
-    if (!el) return;
-    update();
-    refresh(el);
+    const t = ev.target;
+    if (!t.closest) return;
+    const el = t.closest('.filter-select-mutate');
+    if (el) { update(); refresh(el); }
+    if (t.closest('.search-select')) { updateItems(); syncItemOptions(); }
+  }
+
+  /* ---------- item search: normal bases of the selected category, highest required level first ---------- */
+  const ITEMS_ID = GROUP_PREFIX + 'items';
+  let items = null, itemsGroup = null, lastItemsKey;
+
+  function updateItems() {
+    if (!items) return;
+    const cat = currentCategory();
+    if (cat === lastItemsKey) return;
+    lastItemsKey = cat;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].id === ITEMS_ID) items.splice(i, 1);
+    itemsGroup = null;
+    if (cat) {
+      const inCat = PARENTS[cat] || (k => k === cat);
+      const seen = new Set(), entries = [];
+      for (const g of items) for (const e of g.entries) {
+        if (e.name || (e.flags && e.flags.unique) || seen.has(e.type)) continue;
+        const b = DATA.B[e.type];
+        if (b && inCat(b[1])) { seen.add(e.type); entries.push(e); }
+      }
+      const lvl = t => (DATA.R && DATA.R[t]) || 0;
+      entries.sort((a, b) => lvl(b.type) - lvl(a.type)); // stable: site order within a level
+      if (entries.length) {
+        itemsGroup = { id: ITEMS_ID, label: (labels[cat] || cat) + ' \u00b7 Bases', entries };
+        items.unshift(itemsGroup);
+      }
+    }
+    syncItemOptions();
+  }
+
+  // the item search keeps a cached copy of the group list; put the group there too
+  function syncItemOptions() {
+    const el = document.querySelector('.search-select');
+    const c = el && findComponent(el);
+    const opts = c && c.props && c.props.options;
+    if (!Array.isArray(opts)) return;
+    let changed = false;
+    for (let i = opts.length - 1; i >= 0; i--) if (opts[i] && opts[i].id === ITEMS_ID && opts[i] !== itemsGroup) { opts.splice(i, 1); changed = true; }
+    if (itemsGroup && !opts.includes(itemsGroup)) {
+      let at = opts.indexOf(items.find(g => g !== itemsGroup));
+      if (at < 0) at = 0;
+      opts.splice(at, 0, itemsGroup);
+      changed = true;
+    }
+    if (changed) refresh(el);
   }
 
 
@@ -192,7 +241,9 @@
       : [];
     tierMap = new Map();
     const cat = (sel && sel.cat) || '';
-    fams.forEach(({ kind, lines, lf }, fi) => lines.forEach((line, li) => {
+    fams.forEach(({ kind, lines, lf, tiers }, fi) => lines.forEach((line, li) => {
+      // lower-is-stronger lines (negative values) don't map onto a MIN filter
+      if (tiers.some(([, vals]) => (vals[li] || []).some(r => r[0] < 0))) return;
       for (const e of pick(line, kind, wantsLocal(line, lf, cat))) {
         if (NEG.test(line) !== NEG.test(e.text)) continue;
         let a = tierMap.get(e.id);
@@ -302,6 +353,12 @@
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // the stored pick, only while MIN still holds the value it filled in
+  function activePick(id, row) {
+    const p = picked.get(id), input = row && minInput(row);
+    return p && input && parseFloat(input.value) === p.v ? p : null;
+  }
+
   function closePopup() { if (popup) { popup.remove(); popup = null; } }
 
   function openPopup(ctl) {
@@ -324,7 +381,7 @@
       if (m === mode) b.className = 'pmf-sel';
       b.addEventListener('click', () => {
         mode = m; localStorage.setItem(MODE_KEY, m);
-        const p = picked.get(id);
+        const p = activePick(id, row);
         closePopup(); openPopup(ctl);
         const fi = p ? famOf(p.gi) : -1;
         if (fi >= 0) { const v = tierMin(fi, p.li, p.t); picked.set(id, { ...p, v }); setMin(row, v); scheduleScan(); }
@@ -333,7 +390,7 @@
     }
     popup.appendChild(modes);
 
-    const p = picked.get(id);
+    const p = activePick(id, row);
     for (const { fi, li } of opts) {
       const { gi, lines, tiers, src } = fams[fi];
       if (opts.length > 1) {
@@ -364,6 +421,29 @@
     popup.style.top = (window.scrollY + r.bottom + 2) + 'px';
   }
 
+  /* ---------- "~" (word-order-free match) pre-typed in search boxes ---------- */
+  function onFocusTilde(ev) {
+    const input = ev.target;
+    if (!(input instanceof HTMLInputElement) || !input.classList.contains('multiselect__input') || !input.closest('#trade')) return;
+    // after the multiselect has set up its search text on open
+    setTimeout(() => {
+      const v = input.value;
+      if (document.activeElement !== input || v.startsWith('~')) return;
+      // item search opens with the current item name selected: keep it selected after the "~"
+      const all = v !== '' && input.selectionStart === 0 && input.selectionEnd === v.length;
+      input.value = '~' + v;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (all) input.setSelectionRange(1, input.value.length);
+    }, 0);
+  }
+
+  // keep the "~" when the site selects the whole box text (the item search does on open)
+  function onSelectTilde(ev) {
+    const input = ev.target;
+    if (!(input instanceof HTMLInputElement) || !input.classList.contains('multiselect__input') || !input.value.startsWith('~')) return;
+    if (input.selectionStart === 0 && input.selectionEnd > 0) input.setSelectionRange(1, Math.max(1, input.selectionEnd));
+  }
+
   function init() {
     const root = document.querySelector('#trade');
     app = root && root.__vue_app__;
@@ -373,12 +453,16 @@
     store = app.config.globalProperties.$store;
     const raw = st.__v_raw || st;
     stats = raw.knownStats;
+    items = Array.isArray(raw.knownItems) ? raw.knownItems : null;
     findCategoryLabels(raw.propertyFilters);
     buildIndex();
     update();
-    store.watch(() => [currentCategory(), store.state.persistent.type], update);
+    updateItems();
+    store.watch(() => [currentCategory(), store.state.persistent.type], () => { update(); updateItems(); });
     document.addEventListener('mousedown', onPointer, true);
     document.addEventListener('focusin', onPointer, true);
+    document.addEventListener('focusin', onFocusTilde, true);
+    document.addEventListener('select', onSelectTilde, true);
     document.addEventListener('mousedown', closePopup);
     document.addEventListener('input', scheduleScan, true);
     new MutationObserver(muts => {

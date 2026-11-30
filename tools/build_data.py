@@ -216,6 +216,11 @@ print('bases on several pages, resolved by tags:',report['multi'])
 print('bases with base-specific exclusions:',{k:len(v) for k,v in report['excluded'].items()})
 print('page-wide disagreements kept from poe2db:',{k:sorted(v) for k,v in report['page_disagree'].items()})
 print('unlisted bases mapped by tags:',len(report['nolist']))
-out=dict(L=L,F=F,P=P,C=C,B={k:[v,base_cat[k]] for k,v in sorted(B.items())})
+def req_level(name):
+    vs=rb.get(name) or []
+    v=([x for x in vs if x.get('release_state')=='released'] or vs or [{}])[0]
+    return (v.get('requirements') or {}).get('level') or v.get('drop_level') or 0
+# R: required level (drop level when the base has none), for sorting the item-search group
+out=dict(L=L,F=F,P=P,C=C,B={k:[v,base_cat[k]] for k,v in sorted(B.items())},R={k:req_level(k) for k in sorted(B)})
 js='window.__PMF='+json.dumps(out,separators=(',',':'),ensure_ascii=False).replace('.0,',',').replace('.0]',']')+';'
 open(os.path.join(ROOT,'mods.js'),'w',encoding='utf8').write(js); print('bytes',len(js))

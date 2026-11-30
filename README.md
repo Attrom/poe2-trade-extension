@@ -7,9 +7,17 @@ Browser extension (Chrome, Brave, Edge) for the Path of Exile 2 trade site, [pat
 - **Mod groups per item category.** With an Item Category selected, "+ Add Stat Filter" gets groups at the top listing every stat that can roll on that category: Base Prefix, Base Suffix, Other Prefix, Other Suffix (essence, desecrated and other special mods) and Other (corruption enchants and augments).
 - **Mod groups per base.** With an item base selected (or a unique, through its base), the groups only list stats that base can roll. For example, a Champion Helm (str/dex) gets no energy shield mods, and element-locked wands and staves only get their own element.
 - **Tier picker.** Stat filter rows get a Tier button that fills MIN for the chosen tier, including "(Local)" stats. Inclusive uses the tier's lowest roll; Strict starts just above the best roll of every lower tier.
+- **Bases in the item search.** With an Item Category selected, the "Search Items" dropdown gets a "<Category> · Bases" group with that category's normal bases (no uniques), highest required level first.
+- **"~" pre-typed in search boxes.** Clicking a search box types "~", the trade site's word-order-free match, so "~life maximum" finds "# to maximum Life".
 - **Taller dropdowns.** Stat dropdowns use 75% of the window height instead of 300px.
 
 ## Install
+
+**Windows:** download this repository (Code > Download ZIP), unzip it and double-click `install.bat`. It puts the latest version in `%LOCALAPPDATA%\PoE2TradeModFilter`, finds Brave, Chrome or Edge, and walks you through the two clicks the browser requires (Developer mode, Load unpacked) with the right text already on your clipboard. The unzipped folder can be deleted afterwards. Run `install.bat` again any time to update.
+
+Browsers don't let scripts add extensions on their own, so those two clicks can't be skipped.
+
+**Manually:**
 
 1. Download this repository (Code > Download ZIP) and unzip it somewhere permanent.
 2. Open `chrome://extensions` (or `brave://extensions`, `edge://extensions`).
@@ -17,7 +25,7 @@ Browser extension (Chrome, Brave, Edge) for the Path of Exile 2 trade site, [pat
 4. Click "Load unpacked" and pick the folder that contains `manifest.json`.
 5. Refresh the trade site.
 
-After pulling changes, press the reload icon on the extension card and refresh the trade tab.
+After updating the files, press the reload icon on the extension card and refresh the trade tab.
 
 ## Updating mod data
 
