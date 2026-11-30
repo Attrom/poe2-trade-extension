@@ -9,6 +9,7 @@ Browser extension (Chrome, Brave, Edge) for the Path of Exile 2 trade site, [pat
 - **Tier picker.** Stat filter rows get a Tier button that fills MIN for the chosen tier, including "(Local)" stats. Inclusive uses the tier's lowest roll; Strict starts just above the best roll of every lower tier.
 - **Bases in the item search.** With an Item Category selected, the "Search Items" dropdown gets a "<Category> · Bases" group with that category's normal bases (no uniques), highest required level first.
 - **"~" pre-typed in search boxes.** Clicking a search box types "~", the trade site's word-order-free match, so "~life maximum" finds "# to maximum Life".
+- **Search bookmarks.** A side panel on the left lets you save the current search (or bulk exchange) into folders, open it normally or as a live search (always in the league you are on), rename, update it to the current search, mark it done, drag to reorder or move between folders, and export/import a backup file. Bookmarks are stored in the browser's extension storage, so clearing the site's data doesn't remove them.
 - **Taller dropdowns.** Stat dropdowns use 75% of the window height instead of 300px.
 
 ## Install
