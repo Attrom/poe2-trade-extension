@@ -8,8 +8,10 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done }] }] }
+  let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn? }] }] } (mp: max price in divines)
+  const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
+  let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
   const undoStack = []; // JSON snapshots taken before each change, newest last
   let base = null, baseSig = null; // snapshot of the data as last saved or loaded
   let store = null, labels = {};
@@ -23,13 +25,20 @@
       const items = [];
       for (const b of f.items) {
         if (!b || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) continue;
-        items.push({ k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg), done: !!b.done });
+        const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg), done: !!b.done };
+        const mp = price(b.mp);
+        if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; }
+        items.push(it);
       }
       folders.push({ k: String(f.k || uid()), n: String(f.n || 'Folder'), open: f.open !== false, items });
     }
     return { v: 1, folders };
   }
   const fresh = () => ({ v: 1, folders: [{ k: uid(), n: 'Bookmarks', open: true, items: [] }] });
+  function price(v) {
+    const n = Math.round(Number(String(v == null ? '' : v).trim().replace(',', '.')) * 100) / 100;
+    return n > 0 && n <= 1e6 ? n : 0;
+  }
 
   document.addEventListener('pmf-bm-data', ev => {
     let d = null;
@@ -39,6 +48,7 @@
     data = d || data || fresh();
     snap();
     if (!editing) render();
+    syncLive();
   });
   function save() {
     document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: JSON.stringify(data) }));
@@ -57,6 +67,7 @@
     }
     save();
     render();
+    syncLive();
   }
   function undo() {
     const prev = undoStack.pop();
@@ -68,6 +79,7 @@
       save();
     }
     render();
+    syncLive();
   }
 
   /* ---------- page state ---------- */
@@ -131,22 +143,48 @@
     target.replaceWith(input);
     input.focus();
     input.select();
-    let done = false;
-    const finish = ok => {
-      if (done) return;
-      done = true;
-      editing = false;
+    wire(input, ok => {
       const v = input.value.trim();
       const o = ok && v && byKey(k);
       if (o) o[field] = v;
       commit(merge);
+    });
+  }
+  // max price in divines: Enter sets it (and turns it on), an empty box removes it
+  function editPrice(row, k) {
+    const b = byKey(k);
+    if (!row || !b) return;
+    editing = true;
+    const input = el('input', 'pmf-bm-edit pmf-bm-mpedit');
+    input.inputMode = 'decimal';
+    input.value = b.mp ? String(b.mp) : '';
+    const chip = row.querySelector('.pmf-bm-mp'), live = row.querySelector('.pmf-bm-live');
+    if (chip) chip.replaceWith(input); else if (live) live.before(input); else row.querySelector('.pmf-bm-title').after(input);
+    input.focus();
+    input.select();
+    wire(input, (ok, how) => {
+      const o = ok && byKey(k);
+      if (o) {
+        const v = input.value.trim(), mp = price(v);
+        if (!v) { delete o.mp; delete o.mpOn; } else if (mp && (mp !== o.mp || how === 'enter')) { o.mp = mp; o.mpOn = true; }
+      }
+      commit();
+    });
+  }
+  function wire(input, finish) {
+    let done = false;
+    const end = (ok, how) => {
+      if (done) return;
+      done = true;
+      editing = false;
+      finish(ok, how);
     };
     input.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter') finish(true);
-      else if (ev.key === 'Escape') finish(false);
+      if (ev.key === 'Enter') end(true, 'enter');
+      else if (ev.key === 'Escape') end(false, 'esc');
       ev.stopPropagation();
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => end(true, 'blur'));
     ['mousedown', 'click', 'dragstart'].forEach(t => input.addEventListener(t, ev => ev.stopPropagation()));
   }
   function remove(k) {
@@ -172,6 +210,55 @@
       for (const f of d.folders) if (!data.folders.some(x => x.k === f.k)) data.folders.push(f);
       commit();
     }).catch(() => { /* not a bookmarks file */ });
+  }
+
+  /* ---------- live search ---------- */
+  const liveApi = () => window.__pmfLive;
+  const liveItems = f => f.items.filter(b => b.type === 'search' && !b.done);
+  const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
+  const livePath = (lg, id) => '/trade2/search/poe2/' + lg + '/' + id + '/live';
+  const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn });
+  // a folder's searches as one multi live search in this tab; again to stop it
+  function toggleLive(f) {
+    const L = liveApi(), st = L && L.status();
+    if (!L || (st && st.pending)) return;
+    if (st && st.key === f.k) { L.stop(); return; }
+    const items = liveItems(f);
+    if (items.length) L.launch(items.map(plain), liveLg(items[0]), f.k);
+  }
+  // one bookmark live, with its max price when that is on
+  function openLive(b) {
+    const L = liveApi(), lg = liveLg(b);
+    if (L) L.open(plain(b), lg); else location.assign(livePath(lg, b.id));
+  }
+  // changes to the running folder (max price, done, added, removed) apply to its live search
+  function syncLive() {
+    const L = liveApi(), st = L && L.status();
+    if (!st || st.pending || !data) return;
+    const f = data.folders.find(x => x.k === st.key);
+    L.sync(f ? liveItems(f).map(plain) : [], st.key);
+  }
+  // the page's search to store in a bookmark: as it is, but without the max price written in for live
+  function update(k) {
+    const c = where(), b0 = byKey(k), L = liveApi();
+    if (!c || !c.id || !b0) return;
+    const was = plain(b0);
+    Promise.resolve(c.type === 'search' && b0.type === 'search' && b0.mp && L ? L.uncap(c.id, was, c.lg) : c.id).then(id => {
+      const b = byKey(k);
+      if (!b || !ID_RE.test(String(id))) return;
+      b.id = String(id);
+      b.type = c.type;
+      b.lg = c.lg;
+      if (c.type !== 'search') { delete b.mp; delete b.mpOn; }
+      commit();
+    });
+  }
+  // the page shows this bookmark's search (also with its max price, or encoded differently)
+  function isCurrent(b, w) {
+    if (!w || !w.id || w.type !== b.type) return false;
+    if (w.id === b.id) return true;
+    const L = liveApi();
+    return b.type === 'search' && !!L && L.same(plain(b), w.id, w.lg);
   }
 
   /* ---------- drag and drop ---------- */
@@ -206,7 +293,7 @@
     node.draggable = true;
     node.dataset.k = k;
     node.addEventListener('dragstart', ev => { drag = k; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', k); ev.stopPropagation(); });
-    node.addEventListener('dragend', () => { drag = null; list && list.querySelectorAll('.pmf-over').forEach(n => n.classList.remove('pmf-over')); });
+    node.addEventListener('dragend', () => { drag = null; list && list.querySelectorAll('.pmf-over').forEach(n => n.classList.remove('pmf-over')); later(); });
     node.addEventListener('dragover', ev => { if (!drag) return; ev.preventDefault(); ev.stopPropagation(); node.classList.add('pmf-over'); });
     node.addEventListener('dragleave', () => node.classList.remove('pmf-over'));
     node.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); node.classList.remove('pmf-over'); dropOn(k); });
@@ -245,12 +332,16 @@
     undoBtn.style.display = undoStack.length ? '' : 'none';
     if (!data) return;
     const scroll = list.scrollTop;
+    const live = liveApi() ? liveApi().status() : null;
     list.textContent = '';
     for (const f of data.folders) {
       const box = el('div', 'pmf-bm-folder');
       const fh = el('div', 'pmf-bm-fhead');
       draggable(fh, f.k);
-      fh.append(el('span', 'pmf-bm-caret', f.open ? '▾' : '▸'), el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(f.items.length)));
+      const running = !!live && live.key === f.k;
+      const bolt = button('\u26A1\uFE0E', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f));
+      bolt.disabled = !running && !liveItems(f).length;
+      fh.append(el('span', 'pmf-bm-caret', f.open ? '▾' : '▸'), el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(f.items.length)), bolt);
       const acts = el('span', 'pmf-bm-acts');
       acts.append(
         button('+', '', () => addCurrent(f)),
@@ -261,17 +352,49 @@
       fh.addEventListener('click', () => { f.open = !f.open; commit(); });
       box.append(fh);
       if (f.open) for (const b of f.items) {
-        const row = el('div', 'pmf-bm-item' + (b.done ? ' pmf-bm-done' : '') + (w && w.id === b.id && w.type === b.type ? ' pmf-bm-cur' : ''));
+        const cur = isCurrent(b, w);
+        const row = el('div', 'pmf-bm-item' + (b.done ? ' pmf-bm-done' : '') + (cur ? ' pmf-bm-cur' : ''));
         draggable(row, b.k);
+        const ls = live && live.items[b.k];
+        if (ls) {
+          if (ls.c != null) row.setAttribute('data-pmf-c', String(ls.c));
+          if (ls.s !== 'on') row.classList.add(ls.s === 'off' ? 'pmf-lo' : 'pmf-lw');
+        }
         const a = el('a', 'pmf-bm-title', b.t);
         a.href = href(b, false);
         a.draggable = false;
         row.append(a);
-        if (b.type === 'search') { const l = el('a', 'pmf-bm-live', 'live'); l.href = href(b, true); l.draggable = false; row.append(l); }
+        if (b.type === 'search' && b.mp) {
+          const chip = button('\u2264' + b.mp, 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''), () => { b.mpOn = !b.mpOn; commit(); });
+          const img = el('img', 'pmf-bm-div');
+          img.src = DIV_IMG;
+          img.alt = 'div';
+          img.draggable = false;
+          img.addEventListener('error', () => img.replaceWith(document.createTextNode(' div')));
+          chip.append(img);
+          row.append(chip);
+        }
+        if (b.type === 'search') {
+          const l = el('a', 'pmf-bm-live', 'live');
+          l.href = href(b, true);
+          l.draggable = false;
+          l.addEventListener('click', ev => {
+            if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+            ev.preventDefault();
+            openLive(b);
+          });
+          if (b.mpOn && b.mp && liveApi()) { // so a middle-click opens the capped search too
+            const lg = liveLg(b), id = liveApi().cachedLiveId(plain(b), lg);
+            if (ID_RE.test(String(id))) l.href = livePath(lg, id);
+          }
+          row.append(l);
+        }
         const ra = el('span', 'pmf-bm-acts');
-        const upd = button('⟳', '', () => { const c = where(); if (c && c.id) { b.id = c.id; b.type = c.type; b.lg = c.lg; commit(); } });
-        upd.disabled = !(w && w.id) || (w.id === b.id && w.type === b.type);
-        ra.append(upd,
+        const upd = button('⟳', '', () => update(b.k));
+        upd.disabled = !(w && w.id) || cur;
+        ra.append(upd);
+        if (b.type === 'search') ra.append(button('\u2264', '', () => editPrice(row, b.k)));
+        ra.append(
           button('✎', '', () => rename(row.querySelector('.pmf-bm-title'), b.k, 't')),
           button('✓', b.done ? 'pmf-on' : '', () => { b.done = !b.done; commit(); }),
           button('✕', 'pmf-bm-del', () => remove(b.k)));
@@ -282,6 +405,7 @@
     }
     list.scrollTop = scroll;
   }
+  function later() { if (dirty && !editing && !drag && !pressed) { dirty = false; render(); } }
   let tick = 0;
   function onChange() {
     if (tick) return;
@@ -307,6 +431,10 @@
       if (muts.some(m => !(panel.contains(m.target)))) onChange();
     }).observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', onChange);
+    panel.addEventListener('mousedown', () => { pressed = true; }, true);
+    document.addEventListener('mouseup', () => setTimeout(() => { pressed = false; later(); }, 0), true);
+    window.addEventListener('blur', () => { pressed = false; later(); });
+    document.addEventListener('pmf-live', () => { if (editing || drag || pressed) dirty = true; else render(); });
     return true;
   }
 

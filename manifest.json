@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PoE2 Trade Mod Filter",
-  "version": "1.4.0",
-  "description": "Category modifier groups, tier picker and search bookmarks for the PoE2 trade site.",
+  "version": "1.5.0",
+  "description": "Category modifier groups, tier picker, search bookmarks and one-tab multi live search for the PoE2 trade site.",
   "content_scripts": [
     {
       "matches": [
@@ -20,6 +20,7 @@
       "js": [
         "mods.js",
         "main.js",
+        "live.js",
         "bookmarks.js"
       ],
       "world": "MAIN",
@@ -36,5 +37,11 @@
   ],
   "permissions": [
     "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "host_permissions": [
+    "https://poe.ninja/*"
   ]
 }

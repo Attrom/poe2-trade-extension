@@ -124,3 +124,38 @@
 .pmf-bm-acts .pmf-bm-btn.pmf-on { color: #7ccf6a; }
 .pmf-over { box-shadow: inset 0 2px 0 #e2c48a; }
 .pmf-bm-edit { flex: 1; min-width: 0; font: inherit; color: #e2c48a; background: #1e1e1e; border: 1px solid #6b5a3e; padding: 1px 4px; }
+
+/* multi live search: one colour per search, on its bookmark row and on its result rows */
+[data-pmf-c="0"] { --pmf-c: #e0b34c; }
+[data-pmf-c="1"] { --pmf-c: #4fa3e0; }
+[data-pmf-c="2"] { --pmf-c: #e05a5a; }
+[data-pmf-c="3"] { --pmf-c: #5cc46e; }
+[data-pmf-c="4"] { --pmf-c: #b07ce8; }
+[data-pmf-c="5"] { --pmf-c: #e88a3c; }
+[data-pmf-c="6"] { --pmf-c: #45c9c0; }
+[data-pmf-c="7"] { --pmf-c: #e874b5; }
+[data-pmf-c="8"] { --pmf-c: #c9d24a; }
+[data-pmf-c="9"] { --pmf-c: #8c9cff; }
+[data-pmf-c="10"] { --pmf-c: #d9d9d9; }
+[data-pmf-c="11"] { --pmf-c: #a0784e; }
+[data-pmf-c="12"] { --pmf-c: #7fd6ff; }
+[data-pmf-c="13"] { --pmf-c: #ff8f8f; }
+[data-pmf-c="14"] { --pmf-c: #9be37a; }
+[data-pmf-c="15"] { --pmf-c: #d6b3ff; }
+[data-pmf-c="16"] { --pmf-c: #ffd27a; }
+[data-pmf-c="17"] { --pmf-c: #3f9c96; }
+[data-pmf-c="18"] { --pmf-c: #c9569a; }
+[data-pmf-c="19"] { --pmf-c: #8a9a3c; }
+.resultset > .row[data-pmf-c] { box-shadow: inset 4px 0 0 var(--pmf-c); }
+.pmf-bm-item[data-pmf-c] { box-shadow: inset 3px 0 0 var(--pmf-c); }
+.pmf-bm-item.pmf-lw { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--pmf-c) 30%, transparent); }
+.pmf-bm-item.pmf-lo { box-shadow: inset 3px 0 0 #8a2b2b; }
+.pmf-bm-item.pmf-over[data-pmf-c], .pmf-bm-item.pmf-over.pmf-lo { box-shadow: inset 0 2px 0 #e2c48a, inset 3px 0 0 var(--pmf-c, #8a2b2b); }
+.pmf-bm-btn.pmf-bm-bolt { padding: 0 4px; font-size: 13px; background: none; border-color: transparent; opacity: .45; }
+.pmf-bm-btn.pmf-bm-bolt.pmf-on { opacity: 1; color: #e2c48a; }
+.pmf-bm-btn.pmf-bm-bolt:disabled { opacity: .15; }
+.pmf-bm-btn.pmf-bm-mp { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; font-size: 13px; color: #555; background: none; border-color: transparent; white-space: nowrap; }
+.pmf-bm-btn.pmf-bm-mp.pmf-on { color: #e2c48a; }
+.pmf-bm-div { width: 18px; height: 18px; }
+.pmf-bm-mp:not(.pmf-on) .pmf-bm-div { opacity: .35; filter: grayscale(1); }
+.pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; }
