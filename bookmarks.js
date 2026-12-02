@@ -9,7 +9,6 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done }] }] }
-  let lastSent = null;
   let panel = null, list = null, saveBtn = null, editing = false, drag = null, lastPath = '';
   let store = null, labels = {};
 
@@ -31,15 +30,15 @@
   const fresh = () => ({ v: 1, folders: [{ k: uid(), n: 'Bookmarks', open: true, items: [] }] });
 
   document.addEventListener('pmf-bm-data', ev => {
-    if (ev.detail === lastSent && data) return; // echo of our own save
     let d = null;
     try { d = clean(JSON.parse(ev.detail)); } catch (e) { /* keep current */ }
+    // echo of our own save: storage hands it back with keys reordered, so compare normalized copies
+    if (d && data && JSON.stringify(d) === JSON.stringify(clean(data))) return;
     data = d || data || fresh();
     if (!editing) render();
   });
   function save() {
-    lastSent = JSON.stringify(data);
-    document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: lastSent }));
+    document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: JSON.stringify(data) }));
   }
   function commit() { save(); render(); }
 
@@ -79,16 +78,24 @@
     folder.items.push(b);
     folder.open = true;
     commit();
-    rename(list.querySelector('[data-k="' + b.k + '"] .pmf-bm-title'), v => { b.t = v; });
+    rename(list.querySelector('[data-k="' + b.k + '"] .pmf-bm-title'), b.k, 't');
   }
   function addFolder() {
     if (!data) return;
     const f = { k: uid(), n: 'New folder', open: true, items: [] };
     data.folders.push(f);
     commit();
-    rename(list.querySelector('[data-k="' + f.k + '"] .pmf-bm-fname'), v => { f.n = v; });
+    rename(list.querySelector('[data-k="' + f.k + '"] .pmf-bm-fname'), f.k, 'n');
   }
-  function rename(target, set) {
+  // folder or bookmark by key, looked up in the current data (it can be replaced by a storage update mid-edit)
+  function byKey(k) {
+    for (const f of (data && data.folders) || []) {
+      if (f.k === k) return f;
+      for (const b of f.items) if (b.k === k) return b;
+    }
+    return null;
+  }
+  function rename(target, k, field) {
     if (!target) return;
     editing = true;
     const input = el('input', 'pmf-bm-edit');
@@ -102,7 +109,8 @@
       done = true;
       editing = false;
       const v = input.value.trim();
-      if (ok && v) set(v);
+      const o = ok && v && byKey(k);
+      if (o) o[field] = v;
       commit();
     };
     input.addEventListener('keydown', ev => {
@@ -214,7 +222,7 @@
       const acts = el('span', 'pmf-bm-acts');
       acts.append(
         button('+', '', () => addCurrent(f)),
-        button('✎', '', () => rename(fh.querySelector('.pmf-bm-fname'), v => { f.n = v; })),
+        button('✎', '', () => rename(fh.querySelector('.pmf-bm-fname'), f.k, 'n')),
         button('✕', 'pmf-bm-del', b => armOrDelete(b, () => data.folders.splice(data.folders.indexOf(f), 1))));
       acts.firstChild.disabled = saveBtn.disabled;
       fh.append(acts);
@@ -232,7 +240,7 @@
         const upd = button('⟳', '', () => { const c = where(); if (c && c.id) { b.id = c.id; b.type = c.type; b.lg = c.lg; commit(); } });
         upd.disabled = !(w && w.id) || (w.id === b.id && w.type === b.type);
         ra.append(upd,
-          button('✎', '', () => rename(row.querySelector('.pmf-bm-title'), v => { b.t = v; })),
+          button('✎', '', () => rename(row.querySelector('.pmf-bm-title'), b.k, 't')),
           button('✓', b.done ? 'pmf-on' : '', () => { b.done = !b.done; commit(); }),
           button('✕', 'pmf-bm-del', btn => armOrDelete(btn, () => f.items.splice(f.items.indexOf(b), 1))));
         row.append(ra);
