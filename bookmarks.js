@@ -9,7 +9,8 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done }] }] }
-  let panel = null, list = null, saveBtn = null, editing = false, drag = null, lastPath = '';
+  let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
+  const undoStack = []; // deleted folders/bookmarks, newest last: { obj, index, fk (bookmark's folder key) }
   let store = null, labels = {};
 
   /* ---------- data ---------- */
@@ -121,10 +122,26 @@
     input.addEventListener('blur', () => finish(true));
     ['mousedown', 'click', 'dragstart'].forEach(t => input.addEventListener(t, ev => ev.stopPropagation()));
   }
-  function armOrDelete(btn, del) {
-    if (btn.classList.contains('pmf-arm')) { del(); commit(); return; }
-    btn.classList.add('pmf-arm');
-    setTimeout(() => btn.classList.remove('pmf-arm'), 2500);
+  function remove(k) {
+    const at = data && locate(k);
+    if (!at) return;
+    const f = data.folders[at.fi];
+    if (at.ii < 0) undoStack.push({ obj: data.folders.splice(at.fi, 1)[0], index: at.fi });
+    else undoStack.push({ obj: f.items.splice(at.ii, 1)[0], index: at.ii, fk: f.k });
+    commit();
+  }
+  function undo() {
+    const u = undoStack.pop();
+    if (u && data) {
+      if (!u.fk) data.folders.splice(Math.min(u.index, data.folders.length), 0, u.obj);
+      else {
+        let f = data.folders.find(x => x.k === u.fk);
+        if (!f) { if (!data.folders.length) data.folders.push(fresh().folders[0]); f = data.folders[0]; }
+        f.items.splice(Math.min(u.index, f.items.length), 0, u.obj);
+        f.open = true;
+      }
+    }
+    commit();
   }
   function exportData() {
     const a = el('a');
@@ -193,7 +210,8 @@
     panel = el('div', 'pmf-bm');
     const head = el('div', 'pmf-bm-head');
     saveBtn = button('Save search', 'pmf-bm-main', () => addCurrent(null));
-    head.append(saveBtn, button('New folder', '', addFolder));
+    undoBtn = button('Undo', '', undo);
+    head.append(saveBtn, button('New folder', '', addFolder), undoBtn);
     list = el('div', 'pmf-bm-list');
     list.addEventListener('dragover', ev => { if (drag) ev.preventDefault(); });
     list.addEventListener('drop', ev => { ev.preventDefault(); const s = drag && locate(drag); if (s && s.ii < 0) dropOn(null); });
@@ -211,6 +229,7 @@
     if (!panel) return;
     const w = where();
     saveBtn.disabled = !(w && w.id && data);
+    undoBtn.style.display = undoStack.length ? '' : 'none';
     if (!data) return;
     const scroll = list.scrollTop;
     list.textContent = '';
@@ -223,7 +242,7 @@
       acts.append(
         button('+', '', () => addCurrent(f)),
         button('✎', '', () => rename(fh.querySelector('.pmf-bm-fname'), f.k, 'n')),
-        button('✕', 'pmf-bm-del', b => armOrDelete(b, () => data.folders.splice(data.folders.indexOf(f), 1))));
+        button('✕', 'pmf-bm-del', () => remove(f.k)));
       acts.firstChild.disabled = saveBtn.disabled;
       fh.append(acts);
       fh.addEventListener('click', () => { f.open = !f.open; commit(); });
@@ -242,7 +261,7 @@
         ra.append(upd,
           button('✎', '', () => rename(row.querySelector('.pmf-bm-title'), b.k, 't')),
           button('✓', b.done ? 'pmf-on' : '', () => { b.done = !b.done; commit(); }),
-          button('✕', 'pmf-bm-del', btn => armOrDelete(btn, () => f.items.splice(f.items.indexOf(b), 1))));
+          button('✕', 'pmf-bm-del', () => remove(b.k)));
         row.append(ra);
         box.append(row);
       }

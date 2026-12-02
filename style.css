@@ -122,6 +122,5 @@
 .pmf-bm-item:hover .pmf-bm-acts, .pmf-bm-fhead:hover .pmf-bm-acts { display: flex; }
 .pmf-bm-acts .pmf-bm-btn { padding: 0 5px; font-size: 15px; background: none; border-color: transparent; }
 .pmf-bm-acts .pmf-bm-btn.pmf-on { color: #7ccf6a; }
-.pmf-bm-btn.pmf-arm { color: #e07a5f; border-color: #5a2f25; }
 .pmf-over { box-shadow: inset 0 2px 0 #e2c48a; }
 .pmf-bm-edit { flex: 1; min-width: 0; font: inherit; color: #e2c48a; background: #1e1e1e; border: 1px solid #6b5a3e; padding: 1px 4px; }
