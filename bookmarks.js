@@ -10,7 +10,8 @@
 
   let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done }] }] }
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
-  const undoStack = []; // deleted folders/bookmarks, newest last: { obj, index, fk (bookmark's folder key) }
+  const undoStack = []; // JSON snapshots taken before each change, newest last
+  let base = null, baseSig = null; // snapshot of the data as last saved or loaded
   let store = null, labels = {};
 
   /* ---------- data ---------- */
@@ -36,12 +37,38 @@
     // echo of our own save: storage hands it back with keys reordered, so compare normalized copies
     if (d && data && JSON.stringify(d) === JSON.stringify(clean(data))) return;
     data = d || data || fresh();
+    snap();
     if (!editing) render();
   });
   function save() {
     document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: JSON.stringify(data) }));
   }
-  function commit() { save(); render(); }
+  // folder collapse/expand is not a change worth undoing
+  const sig = d => JSON.stringify(d, (k, v) => (k === 'open' ? undefined : v));
+  function snap() { base = JSON.stringify(data); baseSig = sig(data); }
+  // merge: fold this change into the previous undo step (naming something just added)
+  function commit(merge) {
+    if (data) {
+      if (!merge && base && sig(data) !== baseSig) {
+        undoStack.push(base);
+        if (undoStack.length > 100) undoStack.shift();
+      }
+      snap();
+    }
+    save();
+    render();
+  }
+  function undo() {
+    const prev = undoStack.pop();
+    if (prev && data) {
+      const open = new Map(data.folders.map(f => [f.k, f.open]));
+      data = clean(JSON.parse(prev)) || data;
+      for (const f of data.folders) if (open.has(f.k)) f.open = open.get(f.k);
+      snap();
+      save();
+    }
+    render();
+  }
 
   /* ---------- page state ---------- */
   function where() {
@@ -79,14 +106,14 @@
     folder.items.push(b);
     folder.open = true;
     commit();
-    rename(list.querySelector('[data-k="' + b.k + '"] .pmf-bm-title'), b.k, 't');
+    rename(list.querySelector('[data-k="' + b.k + '"] .pmf-bm-title'), b.k, 't', true);
   }
   function addFolder() {
     if (!data) return;
     const f = { k: uid(), n: 'New folder', open: true, items: [] };
     data.folders.push(f);
     commit();
-    rename(list.querySelector('[data-k="' + f.k + '"] .pmf-bm-fname'), f.k, 'n');
+    rename(list.querySelector('[data-k="' + f.k + '"] .pmf-bm-fname'), f.k, 'n', true);
   }
   // folder or bookmark by key, looked up in the current data (it can be replaced by a storage update mid-edit)
   function byKey(k) {
@@ -96,7 +123,7 @@
     }
     return null;
   }
-  function rename(target, k, field) {
+  function rename(target, k, field, merge) {
     if (!target) return;
     editing = true;
     const input = el('input', 'pmf-bm-edit');
@@ -112,7 +139,7 @@
       const v = input.value.trim();
       const o = ok && v && byKey(k);
       if (o) o[field] = v;
-      commit();
+      commit(merge);
     };
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Enter') finish(true);
@@ -125,22 +152,8 @@
   function remove(k) {
     const at = data && locate(k);
     if (!at) return;
-    const f = data.folders[at.fi];
-    if (at.ii < 0) undoStack.push({ obj: data.folders.splice(at.fi, 1)[0], index: at.fi });
-    else undoStack.push({ obj: f.items.splice(at.ii, 1)[0], index: at.ii, fk: f.k });
-    commit();
-  }
-  function undo() {
-    const u = undoStack.pop();
-    if (u && data) {
-      if (!u.fk) data.folders.splice(Math.min(u.index, data.folders.length), 0, u.obj);
-      else {
-        let f = data.folders.find(x => x.k === u.fk);
-        if (!f) { if (!data.folders.length) data.folders.push(fresh().folders[0]); f = data.folders[0]; }
-        f.items.splice(Math.min(u.index, f.items.length), 0, u.obj);
-        f.open = true;
-      }
-    }
+    if (at.ii < 0) data.folders.splice(at.fi, 1);
+    else data.folders[at.fi].items.splice(at.ii, 1);
     commit();
   }
   function exportData() {
