@@ -434,6 +434,10 @@
     panel.addEventListener('mousedown', () => { pressed = true; }, true);
     document.addEventListener('mouseup', () => setTimeout(() => { pressed = false; later(); }, 0), true);
     window.addEventListener('blur', () => { pressed = false; later(); });
+    // no mouseup comes after a drag
+    document.addEventListener('dragstart', () => { pressed = false; }, true);
+    document.addEventListener('dragend', () => setTimeout(() => { pressed = false; later(); }, 0), true);
+    document.addEventListener('pmf-live-sync', syncLive);
     document.addEventListener('pmf-live', () => { if (editing || drag || pressed) dirty = true; else render(); });
     return true;
   }

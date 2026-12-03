@@ -27,7 +27,21 @@
 
   const emit = () => document.dispatchEvent(new Event('pmf-live'));
   const emitSoon = () => { if (!emitTick) emitTick = setTimeout(() => { emitTick = 0; emit(); }, 50); };
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // waits run on a worker's timer: a hidden tab's chained timeouts can be held back to once a minute, and a live
+  // fetch token only lasts about 10 s
+  let tw = null, twSeq = 0;
+  const twWait = new Map();
+  try {
+    tw = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.n),e.data.ms)'], { type: 'text/javascript' })));
+    tw.onmessage = e => { const f = twWait.get(e.data); if (f) { twWait.delete(e.data); f(); } };
+    tw.onerror = () => { tw = null; for (const f of twWait.values()) setTimeout(f, 0); twWait.clear(); };
+  } catch (e) { tw = null; }
+  const sleep = ms => new Promise(r => {
+    if (!tw) { setTimeout(r, ms); return; }
+    const n = ++twSeq;
+    twWait.set(n, r);
+    tw.postMessage({ n, ms });
+  });
   const num = x => (typeof x === 'number' && isFinite(x) ? x : Infinity);
   const num0 = x => (typeof x === 'number' && isFinite(x) ? x : 0);
   const obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -141,6 +155,7 @@
     const q = await decodeId(id);
     if (!obj(q)) return id;
     applyCap(q, mp, r);
+    noteCap(id, mp, q.filters.trade_filters.filters.price);
     try { return await encodeQuery(q); } catch (e) { return id; }
   }
   const memo = new Map(); // id|mp|rate -> Promise of the capped id
@@ -155,11 +170,11 @@
     if (!p) {
       p = capId(b.id, mp, r);
       memo.set(key, p);
-      if (memo.size > 300) memo.delete(memo.keys().next().value);
+      if (memo.size > 1000) memo.delete(memo.keys().next().value);
     }
     const id = await p;
     lastLive.set(b.id + '|' + mp + '|' + lg, id);
-    if (lastLive.size > 300) lastLive.delete(lastLive.keys().next().value);
+    if (lastLive.size > 5000) lastLive.delete(lastLive.keys().next().value);
     return id;
   }
   // liveId without waiting: the id if it is known, else undefined (and a 'pmf-live' event once it is)
@@ -170,23 +185,72 @@
     if (id === undefined) liveId(b, lg).then(emitSoon, () => {});
     return id;
   }
-  const canons = new Map(); // search id -> canonical query ('' if not decodable, undefined while decoding)
-  function canonOf(id) {
-    if (canons.has(id)) return canons.get(id);
-    canons.set(id, undefined);
-    if (canons.size > 500) canons.delete(canons.keys().next().value);
-    decodeId(id).then(q => { canons.set(id, obj(q) ? canonical(q) : ''); emitSoon(); });
+  // a decoded search: canonical form, the same without its price filter, and the price filter
+  function describe(q) {
+    const full = canonical(q), c = JSON.parse(JSON.stringify(q));
+    const tf = obj(c.filters) && obj(c.filters.trade_filters) ? c.filters.trade_filters : null;
+    let price = null;
+    if (tf) {
+      if (obj(tf.filters) && obj(tf.filters.price)) { price = tf.filters.price; delete tf.filters.price; }
+      delete tf.disabled;
+    }
+    return { full, rest: canonical(c), price };
+  }
+  const infos = new Map(); // search id -> describe() (null if not decodable, undefined while decoding)
+  function infoOf(id) {
+    if (infos.has(id)) return infos.get(id);
+    infos.set(id, undefined);
+    if (infos.size > 5000) infos.delete(infos.keys().next().value);
+    decodeId(id).then(q => { infos.set(id, obj(q) ? describe(q) : null); emitSoon(); });
+    return undefined;
+  }
+  // max prices this extension wrote for a bookmark search (any rate, any tab), so it can tell them from the user's
+  const CAPS = 'pmf.caps';
+  function fnv(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(36) + str.length.toString(36);
+  }
+  const priceSig = p => JSON.stringify([p.min == null ? null : p.min, p.max == null ? null : p.max, p.option == null ? null : p.option]);
+  function readCaps() { try { const c = JSON.parse(localStorage.getItem(CAPS)); return obj(c) ? c : {}; } catch (e) { return {}; } }
+  function noteCap(id, mp, price) {
+    const caps = readCaps(), k = fnv(id) + '|' + mp, v = priceSig(price);
+    const list = (Array.isArray(caps[k]) ? caps[k] : []).filter(x => x !== v);
+    list.unshift(v);
+    delete caps[k];
+    caps[k] = list.slice(0, 6);
+    const keys = Object.keys(caps);
+    for (let i = 0; i < keys.length - 300; i++) delete caps[keys[i]];
+    try { localStorage.setItem(CAPS, JSON.stringify(caps)); } catch (e) { /* storage off */ }
+  }
+  // is this price filter one the extension wrote for (id, mp)? oldPrice: the bookmark's own price filter
+  function isOurCap(id, mp, pr, oldPrice, r) {
+    if (!obj(pr)) return false;
+    const v = priceSig(pr), list = readCaps()[fnv(id) + '|' + mp];
+    if (Array.isArray(list) && list.includes(v)) return true;
+    if (r === undefined) return false;
+    const c = { filters: { trade_filters: { filters: obj(oldPrice) ? { price: oldPrice } : {} } } };
+    applyCap(c, mp, r);
+    return v === priceSig(c.filters.trade_filters.filters.price);
+  }
+  function rateNow(lg) {
+    const c = rates.get(leagueName(lg));
+    if (c && c.r !== undefined) return c.r;
+    if (!c) rate(leagueName(lg)).then(emitSoon);
     return undefined;
   }
   // is the page's search this bookmark (or this bookmark with its max price)? Answers false until decoded.
   function same(b, pageId, lg) {
     if (!b || !pageId) return false;
     if (b.id === pageId) return true;
-    const p = canonOf(pageId);
+    const p = infoOf(pageId);
     if (!p) return false;
-    if (canonOf(b.id) === p) return true;
-    const cid = cachedLiveId(b, lg);
-    return !!cid && cid !== b.id && (cid === pageId || canonOf(cid) === p);
+    const bi = infoOf(b.id);
+    if (!bi) return false;
+    if (bi.full === p.full) return true;
+    const mp = Number(b.mp);
+    if (!b.mpOn || !(mp > 0) || bi.rest !== p.rest) return false;
+    return isOurCap(b.id, mp, p.price, bi.price, rateNow(lg));
   }
   // the page's search to store in a bookmark: without the max price this extension wrote into it
   async function uncap(pageId, b, lg) {
@@ -197,15 +261,15 @@
     const pr = tf && obj(tf.filters) && obj(tf.filters.price) ? tf.filters.price : null;
     if (!pr) return pageId;
     const base = obj(orig) ? orig : {};
-    const capped = JSON.parse(JSON.stringify(base));
-    applyCap(capped, mp, await rate(leagueName(lg)));
-    const cp = capped.filters.trade_filters.filters.price;
-    if (pr.max !== cp.max || (pr.option == null ? null : pr.option) !== cp.option) return pageId; // a price the user set
     const otf = obj(base.filters) && obj(base.filters.trade_filters) ? base.filters.trade_filters : {};
-    if (obj(otf.filters) && obj(otf.filters.price)) tf.filters.price = otf.filters.price; else delete tf.filters.price;
+    const oldPrice = obj(otf.filters) && obj(otf.filters.price) ? otf.filters.price : null;
+    if (!isOurCap(b.id, mp, pr, oldPrice, await rate(leagueName(lg)))) return pageId; // a price the user set
+    if (oldPrice) tf.filters.price = oldPrice; else delete tf.filters.price;
     if (otf.disabled === true) tf.disabled = true;
-    if (canonical(q) === canonical(base)) return b.id;
-    try { return await encodeQuery(q); } catch (e) { return pageId; }
+    let out = b.id;
+    if (canonical(q) !== canonical(base)) try { out = await encodeQuery(q); } catch (e) { return pageId; }
+    noteCap(out, mp, pr); // so the page still shows as the updated bookmark with its max price
+    return out;
   }
 
   /* ---------- fetch budget, shared by the page, our sockets and all tabs ---------- */
@@ -227,6 +291,7 @@
     l.s = l.s.filter(t => typeof t === 'number' && t > now - top && t < now + 5000).sort((a, b) => a - b);
     l.hard = Math.min(num0(l.hard), now + top); // hard: nothing may fetch (the server restricts us)
     l.soft = Math.min(num0(l.soft), now + top); // soft: only the page may fetch (close to a limit)
+    l.active = Math.min(num0(l.active), now + 120000); // a tab runs a multi live until then: every tab paces
     return l;
   }
   function writeLog(l) { memLog = l; try { localStorage.setItem(LOG, JSON.stringify(l)); } catch (e) { /* storage off */ } }
@@ -268,7 +333,11 @@
       rules.forEach((r, i) => {
         const [max, period] = r.split(':').map(Number), [hits, , restricted] = (states[i] || '').split(':').map(Number);
         if (restricted > 0) hard = Math.max(hard, now + restricted * 1000);
-        else if (max > 0 && period > 0 && hits >= max - Math.max(1, Math.ceil(max * 0.1))) soft = Math.max(soft, now + period * 1000);
+        else if (max > 0 && period > 0 && hits >= max - Math.max(1, Math.ceil(max * 0.1))) {
+          // near a limit: short windows are waited out, long ones only slow us down until right at the edge
+          const ms = period <= 12 || hits >= max - 2 ? period * 1000 : Math.min(period * 1000, 30000);
+          soft = Math.max(soft, now + ms);
+        }
       });
     }
     if (hard || soft) pause(hard, soft);
@@ -279,10 +348,25 @@
   let pageWaiting = 0;
   const isToken = u => /\/api\/trade2\/fetch\/eyJ[^/?,]*\.[^/?,]*/.test(u);
   const noItems = () => new Response('{"result":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+  // a multi live may resume in this tab: pace its fetches from the start, not only once it has begun
+  let early = false;
+  try { early = valid(JSON.parse(sessionStorage.getItem(KEY))) && /\/live$/.test(location.pathname); } catch (e) { /* none */ }
+  function pacing() {
+    if (leaving) return false;
+    if (state || early) return true;
+    try { const l = JSON.parse(localStorage.getItem(LOG)); return obj(l) && num0(l.active) > Date.now(); } catch (e) { return false; }
+  }
+  let lastBeat = 0;
+  function beat() {
+    const now = Date.now();
+    if (now - lastBeat < 5000) return;
+    lastBeat = now;
+    lock(() => { const l = readLog(now); l.active = now + 90000; writeLog(l); });
+  }
   window.fetch = function (input, init) {
     let url = '';
     try { url = typeof input === 'string' ? input : String((input && input.url) || input || ''); } catch (e) { /* not a URL */ }
-    if (!state || !begun || leaving || url.indexOf('/api/trade2/fetch/') < 0) return nativeFetch(input, init);
+    if (url.indexOf('/api/trade2/fetch/') < 0 || !pacing()) return nativeFetch(input, init);
     return paced(input, init, url);
   };
   async function paced(input, init, url) {
@@ -427,16 +511,20 @@
   /* ---------- lifecycle ---------- */
   function begin(cur) {
     begun = true;
+    early = false;
+    beat();
     cur.list.slice(1).forEach((e, i) => setTimeout(() => {
       if (state === cur && cur.list.includes(e) && !socks.has(e.k) && !leaving) connect(e);
     }, i * 250));
     emit();
+    document.dispatchEvent(new Event('pmf-live-sync')); // edits made while starting apply now
   }
   function end() {
     stopSockets();
     queue.length = 0;
     state = null;
     begun = false;
+    early = false;
     try { sessionStorage.removeItem(KEY); } catch (e) { /* storage off */ }
     colorOf.clear();
     paint();
@@ -473,7 +561,7 @@
     state = { key: String(key), lg, t: Date.now(), path: null, list, skip: all.slice(MAX).map(b => b.k) };
     persist();
     emit();
-    away('/trade2/search/poe2/' + lg + '/' + list[0].id + '/live', end);
+    away('/trade2/search/poe2/' + lg + '/' + list[0].id + '/live', () => { stopSockets(); state = null; begun = false; emit(); });
   }
   // one bookmark live, with its max price when that is on
   async function open(b, lg) {
@@ -497,6 +585,7 @@
     if (!state || state.key !== key || !begun || leaving || pending) return;
     const cur = state;
     const all = (entries || []).filter(b => obj(b) && typeof b.k === 'string' && ID_RE.test(String(b.id)));
+    for (const e of cur.list) if (e.g === null) { const b = all.find(x => x.k === e.k); if (b) e.g = sigOf(b); }
     const head = cur.list[0], hb = all.find(b => b.k === head.k);
     if (!hb || sigOf(hb) !== head.g) { // the page's own search changed: start over
       if (all.length) return launch(all, cur.lg, key);
@@ -573,10 +662,10 @@
   function resume() {
     let s = null;
     try { s = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { /* none */ }
-    if (!valid(s)) { if (s) end(); return; }
+    if (!valid(s)) { if (s) end(); early = false; return; }
     s.list.forEach((e, i) => {
       if (!(Number.isInteger(e.c) && e.c >= 0 && e.c < COLORS)) e.c = i % COLORS;
-      if (typeof e.g !== 'string') e.g = '';
+      if (typeof e.g !== 'string') e.g = null; // unknown (saved by an older version)
     });
     if (!Array.isArray(s.skip)) s.skip = [];
     state = s;
@@ -599,12 +688,14 @@
       if (state !== cur) return;
       if (!taken) return check();
       state = null; // this tab keeps only the page's own live search
+      early = false;
       try { sessionStorage.removeItem(KEY); } catch (e) { /* storage off */ }
       emit();
     });
   }
   // the page changes its URL when live search stops; it may also rewrite the search id
   setInterval(() => {
+    if (state && begun && !leaving) beat();
     if (!state || !state.path || leaving) return;
     const p = location.pathname;
     if (p === state.path) return;
