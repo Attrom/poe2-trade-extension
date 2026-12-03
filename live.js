@@ -189,12 +189,13 @@
   function describe(q) {
     const full = canonical(q), c = JSON.parse(JSON.stringify(q));
     const tf = obj(c.filters) && obj(c.filters.trade_filters) ? c.filters.trade_filters : null;
-    let price = null;
+    let price = null, off = false;
     if (tf) {
       if (obj(tf.filters) && obj(tf.filters.price)) { price = tf.filters.price; delete tf.filters.price; }
+      off = tf.disabled === true;
       delete tf.disabled;
     }
-    return { full, rest: canonical(c), price };
+    return { full, rest: canonical(c), price, off };
   }
   const infos = new Map(); // search id -> describe() (null if not decodable, undefined while decoding)
   function infoOf(id) {
@@ -249,7 +250,8 @@
     if (!bi) return false;
     if (bi.full === p.full) return true;
     const mp = Number(b.mp);
-    if (!b.mpOn || !(mp > 0) || bi.rest !== p.rest) return false;
+    // our cap switches the group on: a page with it off is another search, unless the bookmark has it off too
+    if (!b.mpOn || !(mp > 0) || (p.off && !bi.off) || bi.rest !== p.rest) return false;
     return isOurCap(b.id, mp, p.price, bi.price, rateNow(lg));
   }
   // the page's search to store in a bookmark: without the max price this extension wrote into it
@@ -348,6 +350,9 @@
   let pageWaiting = 0;
   const isToken = u => /\/api\/trade2\/fetch\/eyJ[^/?,]*\.[^/?,]*/.test(u);
   const noItems = () => new Response('{"result":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+  // the path this document was loaded with, before the site rewrites it
+  let navPath = location.pathname;
+  try { const nav = performance.getEntriesByType('navigation')[0]; if (nav && nav.name) navPath = new URL(nav.name).pathname; } catch (e) { /* keep */ }
   // a multi live may resume in this tab: pace its fetches from the start, not only once it has begun
   let early = false;
   try { early = valid(JSON.parse(sessionStorage.getItem(KEY))) && /\/live$/.test(location.pathname); } catch (e) { /* none */ }
@@ -561,13 +566,13 @@
     state = { key: String(key), lg, t: Date.now(), path: null, list, skip: all.slice(MAX).map(b => b.k) };
     persist();
     emit();
-    away('/trade2/search/poe2/' + lg + '/' + list[0].id + '/live', () => { stopSockets(); state = null; begun = false; emit(); });
+    away('/trade2/search/poe2/' + lg + '/' + list[0].id + '/live', () => { stopSockets(); state = null; begun = false; colorOf.clear(); paint(); emit(); });
   }
   // one bookmark live, with its max price when that is on
   async function open(b, lg) {
     if (pending || leaving || !LG_RE.test(String(lg))) return;
     const id = await liveId(b, lg).catch(() => b.id);
-    if (state) end();
+    if (state) end(); else try { sessionStorage.removeItem(KEY); } catch (e) { /* storage off */ }
     away('/trade2/search/poe2/' + lg + '/' + (ID_RE.test(String(id)) ? id : b.id) + '/live', emit);
   }
 
@@ -679,6 +684,15 @@
       if (p === last) still++; else { last = p; still = 0; }
       if (still < 6 && ++n < 40) return setTimeout(check, 250);
       if (cur.path || Date.now() - cur.t > 60000) return end();
+      // only on the page this launch went to (the site may have re-encoded its id)
+      const head = cur.list[0].id, idOf = x => String(x || '').split('/')[5];
+      if (idOf(navPath) !== head && idOf(start) !== head && idOf(p) !== head) {
+        const want = infoOf(head), have = infoOf(idOf(p));
+        if (!(want && have && want.full === have.full)) {
+          if ((want === undefined || have === undefined) && ++n < 60) return setTimeout(check, 250);
+          return end();
+        }
+      }
       cur.path = p;
       persist();
       begin(cur);
