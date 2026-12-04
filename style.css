@@ -82,6 +82,11 @@
 .pmf-bm-head, .pmf-bm-foot { display: flex; gap: 4px; padding: 6px; }
 .pmf-bm-head { border-bottom: 1px solid #2a2a2a; }
 .pmf-bm-foot { border-top: 1px solid #2a2a2a; }
+.pmf-bm-toggle { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 15px; color: #a38d6d; cursor: pointer; user-select: none; }
+.pmf-bm-toggle input { appearance: none; margin: 0; width: 15px; height: 15px; background: #1e1e1e; border: 1px solid #4a4a4a; cursor: pointer; }
+.pmf-bm-toggle:hover input { border-color: #6b5a3e; }
+.pmf-bm-toggle input:checked { border-color: #6b5a3e; background: #1e1e1e center / 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e2c48a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+.pmf-bm-toggle:hover { color: #e2c48a; }
 .pmf-bm-btn {
   font: inherit;
   font-size: 15px;

@@ -437,7 +437,9 @@
   }
 
   /* ---------- tooltips: what a button does, after resting on it for 0.4 s ---------- */
-  let tipBox = null, tipFor = null, tipTimer = 0;
+  let tipBox = null, tipFor = null, tipTimer = 0, tipsOff = false;
+  const TIPS_OFF = 'pmf.tipsoff'; // localStorage: '1' when switched off
+  try { tipsOff = localStorage.getItem(TIPS_OFF) === '1'; } catch (e) { /* keep them on */ }
   const tip = (node, text) => { node.dataset.tip = text; return node; };
   function hideTip() {
     clearTimeout(tipTimer);
@@ -447,7 +449,7 @@
   }
   function showTip() {
     tipTimer = 0;
-    if (!tipFor || !tipFor.isConnected || drag || editing) return;
+    if (!tipFor || !tipFor.isConnected || drag || editing || tipsOff) return;
     if (!tipBox) { tipBox = el('div', 'pmf-tip'); panel.appendChild(tipBox); }
     tipBox.textContent = tipFor.dataset.tip;
     tipBox.style.display = 'block';
@@ -461,7 +463,7 @@
     const t = ev.target.closest ? ev.target.closest('[data-tip]') : null;
     if (t === tipFor) return;
     hideTip();
-    if (!t || drag || editing) return;
+    if (!t || drag || editing || tipsOff) return;
     tipFor = t;
     tipTimer = setTimeout(showTip, 400);
   }
@@ -612,7 +614,18 @@
     file.accept = '.json,application/json';
     file.hidden = true;
     file.addEventListener('change', () => { if (file.files[0]) importData(file.files[0]); file.value = ''; });
-    foot.append(tip(button('Export', '', exportData), 'Save all bookmarks to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file);
+    const noTips = el('label', 'pmf-bm-toggle');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = tipsOff;
+    cb.addEventListener('change', () => {
+      tipsOff = cb.checked;
+      try { localStorage.setItem(TIPS_OFF, tipsOff ? '1' : '0'); } catch (e) { /* this page only */ }
+      hideTip();
+    });
+    window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; cb.checked = tipsOff; hideTip(); } });
+    noTips.append(cb, document.createTextNode('Disable tooltips'));
+    foot.append(tip(button('Export', '', exportData), 'Save all bookmarks to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, noTips);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }
