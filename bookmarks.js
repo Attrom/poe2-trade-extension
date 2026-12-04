@@ -8,8 +8,12 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  let data = null; // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn? }] }] } (mp: max price in divines)
+  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn?, pc? }] }] }
+  // mp: max price in divines; pc: last price check, see cleanPc
+  let data = null;
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
+  const EX_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png';
+  const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
   const undoStack = []; // JSON snapshots taken before each change, newest last
@@ -28,6 +32,8 @@
         const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg), done: !!b.done };
         const mp = price(b.mp);
         if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; }
+        const pc = it.type === 'search' && cleanPc(b.pc);
+        if (pc) it.pc = pc;
         items.push(it);
       }
       folders.push({ k: String(f.k || uid()), n: String(f.n || 'Folder'), open: f.open !== false, items });
@@ -38,6 +44,20 @@
   function price(v) {
     const n = Math.round(Number(String(v == null ? '' : v).trim().replace(',', '.')) * 100) / 100;
     return n > 0 && n <= 1e6 ? n : 0;
+  }
+  // price check: average of the cheapest listings in divines (d) and exalts (e), how many (n, 0 = none listed),
+  // when (t), and those listings' prices (l: [[amount, currency]])
+  function cleanPc(p) {
+    if (!p || typeof p !== 'object') return null;
+    const t = Number(p.t), n = Number(p.n);
+    if (!(t > 0) || !Number.isInteger(n) || n < 0 || n > 10) return null;
+    const val = v => (v != null && Number(v) >= 0 && Number(v) < 1e9 ? Number(v) : null);
+    const d = val(p.d);
+    if (n && d === null) return null;
+    const l = (Array.isArray(p.l) ? p.l : [])
+      .filter(x => Array.isArray(x) && Number(x[0]) > 0 && Number(x[0]) < 1e9 && /^[a-z0-9-]{1,60}$/.test(String(x[1])))
+      .slice(0, 10).map(x => [Number(x[0]), String(x[1])]);
+    return { d: n ? d : null, e: n ? val(p.e) : null, n, t, l };
   }
 
   document.addEventListener('pmf-bm-data', ev => {
@@ -53,8 +73,8 @@
   function save() {
     document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: JSON.stringify(data) }));
   }
-  // folder collapse/expand is not a change worth undoing
-  const sig = d => JSON.stringify(d, (k, v) => (k === 'open' ? undefined : v));
+  // folder collapse/expand and price checks are not changes worth undoing
+  const sig = d => JSON.stringify(d, (k, v) => (k === 'open' || k === 'pc' ? undefined : v));
   function snap() { base = JSON.stringify(data); baseSig = sig(data); }
   // merge: fold this change into the previous undo step (naming something just added)
   function commit(merge) {
@@ -72,9 +92,17 @@
   function undo() {
     const prev = undoStack.pop();
     if (prev && data) {
-      const open = new Map(data.folders.map(f => [f.k, f.open]));
+      const open = new Map(data.folders.map(f => [f.k, f.open])), now = new Map();
+      for (const f of data.folders) for (const b of f.items) now.set(b.k, b);
       data = clean(JSON.parse(prev)) || data;
-      for (const f of data.folders) if (open.has(f.k)) f.open = open.get(f.k);
+      for (const f of data.folders) {
+        if (open.has(f.k)) f.open = open.get(f.k);
+        for (const b of f.items) { // keep the latest price check of the same search
+          const c = now.get(b.k);
+          if (!c || c.id !== b.id) continue;
+          if (c.pc) b.pc = c.pc; else delete b.pc;
+        }
+      }
       snap();
       save();
     }
@@ -246,6 +274,7 @@
     Promise.resolve(c.type === 'search' && b0.type === 'search' && b0.mp && L ? L.uncap(c.id, was, c.lg) : c.id).then(id => {
       const b = byKey(k);
       if (!b || !ID_RE.test(String(id))) return;
+      if (b.id !== String(id)) delete b.pc;
       b.id = String(id);
       b.type = c.type;
       b.lg = c.lg;
@@ -259,6 +288,70 @@
     if (w.id === b.id) return true;
     const L = liveApi();
     return b.type === 'search' && !!L && L.same(plain(b), w.id, w.lg);
+  }
+
+  /* ---------- price check ---------- */
+  function checkPrice(k) {
+    const b = byKey(k), L = liveApi();
+    if (!b || b.type !== 'search' || !L || !L.price || (checks.get(k) || {}).run) return;
+    const id = b.id, mark = { run: true };
+    checks.set(k, mark);
+    refresh();
+    L.price(id, liveLg(b)).then(res => {
+      if (checks.get(k) !== mark) return;
+      checks.delete(k);
+      const o = byKey(k);
+      if (!o || o.id !== id) { refresh(); return; } // removed, or now another search
+      if (res && !res.wait && !res.err) {
+        const pc = cleanPc({ d: res.d, e: res.e, n: res.n, l: res.l, t: Date.now() });
+        if (pc) {
+          o.pc = pc;
+          snap(); // not an undo step
+          save();
+          refresh();
+          return;
+        }
+      }
+      const fail = { msg: res && res.wait > 0 ? waitText(res.wait) : '!' };
+      checks.set(k, fail);
+      refresh();
+      setTimeout(() => { if (checks.get(k) === fail) { checks.delete(k); refresh(); } }, 3000);
+    });
+  }
+  const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
+  const short = v => String(v >= 1000 ? Math.round(v) : Number(v.toPrecision(3)));
+  const CUR = { divine: 'div', exalted: 'ex', chaos: 'c' };
+  function ago(t) {
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return m < 60 ? m + 'm' : m < 2880 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd';
+  }
+  function icon(src, alt) {
+    const img = el('img', 'pmf-bm-div');
+    img.src = src;
+    img.alt = alt;
+    img.draggable = false;
+    img.addEventListener('error', () => img.replaceWith(document.createTextNode(' ' + alt)));
+    return img;
+  }
+  function priceChip(b) {
+    const st = checks.get(b.k), pc = b.pc;
+    const chip = button('', 'pmf-bm-pc', () => checkPrice(b.k));
+    if (st) {
+      chip.textContent = st.run ? '\u2026' : st.msg;
+      chip.classList.add(st.run ? 'pmf-run' : 'pmf-bad');
+    } else if (!pc) {
+      chip.classList.add('pmf-none');
+      chip.append(icon(DIV_IMG, 'div'));
+    } else {
+      if (!pc.n) chip.textContent = '\u2013';
+      else {
+        const ex = pc.d < 1 && pc.e > 0;
+        chip.textContent = short(ex ? pc.e : pc.d);
+        chip.append(icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
+      }
+      chip.title = pc.l.map(x => short(x[0]) + ' ' + (CUR[x[1]] || x[1])).concat(ago(pc.t)).join(' \u00b7 ');
+    }
+    return chip;
   }
 
   /* ---------- drag and drop ---------- */
@@ -364,14 +457,10 @@
         a.href = href(b, false);
         a.draggable = false;
         row.append(a);
+        if (b.type === 'search') row.append(priceChip(b));
         if (b.type === 'search' && b.mp) {
           const chip = button('\u2264' + b.mp, 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''), () => { b.mpOn = !b.mpOn; commit(); });
-          const img = el('img', 'pmf-bm-div');
-          img.src = DIV_IMG;
-          img.alt = 'div';
-          img.draggable = false;
-          img.addEventListener('error', () => img.replaceWith(document.createTextNode(' div')));
-          chip.append(img);
+          chip.append(icon(DIV_IMG, 'div'));
           row.append(chip);
         }
         if (b.type === 'search') {
@@ -406,6 +495,7 @@
     list.scrollTop = scroll;
   }
   function later() { if (dirty && !editing && !drag && !pressed) { dirty = false; render(); } }
+  function refresh() { if (editing || drag || pressed) dirty = true; else render(); }
   let tick = 0;
   function onChange() {
     if (tick) return;
@@ -438,7 +528,7 @@
     document.addEventListener('dragstart', () => { pressed = false; }, true);
     document.addEventListener('dragend', () => setTimeout(() => { pressed = false; later(); }, 0), true);
     document.addEventListener('pmf-live-sync', syncLive);
-    document.addEventListener('pmf-live', () => { if (editing || drag || pressed) dirty = true; else render(); });
+    document.addEventListener('pmf-live', refresh);
     return true;
   }
 

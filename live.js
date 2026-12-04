@@ -4,7 +4,8 @@
 // Item fetches share the account's and IP's fetch limits with the page, and the page stops live search on a 429.
 // So while a multi live search runs, every item fetch of the tab (the page's too) waits for a slot in one budget
 // that all tabs share, the page's go first, and a 429 never reaches the page.
-// Also writes a bookmark's max price into its query, and compares searches by their decoded query.
+// Also writes a bookmark's max price into its query, compares searches by their decoded query, and checks a
+// search's price (the cheapest few listings).
 (() => {
   'use strict';
   if (window.__pmfLive) return;
@@ -55,32 +56,47 @@
       s.list.every(e => obj(e) && typeof e.k === 'string' && typeof e.id === 'string' && ID_RE.test(e.id));
   }
 
-  /* ---------- divine -> exalted rate (poe.ninja, fetched by the background script) ---------- */
+  /* ---------- currency values (poe.ninja, fetched by the background script) ---------- */
   let rq = 0;
   const waiting = new Map();
-  const rates = new Map(); // league -> { p, r, t }; r undefined while asking
+  const rates = new Map(); // league -> { p, r, t }: divine -> exalted rate, r undefined while asking
+  const worths = new Map(); // league -> { p, r, t }: r = { currency id: value in divines }
   document.addEventListener('pmf-rate', ev => {
     let d = null;
     try { d = JSON.parse(ev.detail); } catch (e) { return; }
-    const done = d && waiting.get(d.n);
+    const done = obj(d) && waiting.get(d.n);
     if (!done) return;
     waiting.delete(d.n);
-    done(typeof d.r === 'number' && isFinite(d.r) && d.r > 0 ? d.r : null);
+    done(d);
   });
-  function rate(league) {
-    const c = rates.get(league), now = Date.now();
-    if (c && (c.r === undefined || now - c.t < (c.r ? 1800000 : 300000))) return c.p;
+  const okRate = d => (typeof d.r === 'number' && isFinite(d.r) && d.r > 0 ? d.r : null);
+  function okWorth(d) {
+    if (!obj(d.m)) return null;
+    const m = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(d.m)) {
+      if (n < 1000 && /^[a-z0-9-]{1,60}$/.test(k) && typeof v === 'number' && isFinite(v) && v > 0) { m[k] = v; n++; }
+    }
+    m.divine = 1;
+    return n ? m : null;
+  }
+  // ttl: how long an answer is kept here (the background script keeps poe.ninja's for 30 minutes)
+  function ask(cache, league, v, parse, ttl) {
+    const c = cache.get(league), now = Date.now();
+    if (c && (c.r === undefined || now - c.t < (c.r ? ttl : 300000))) return c.p;
     const e = { p: null, r: undefined, t: now };
     e.p = new Promise(resolve => {
       const n = ++rq;
-      const done = r => { e.r = r; e.t = Date.now(); resolve(r); };
+      const done = d => { e.r = d ? parse(d) : null; e.t = Date.now(); resolve(e.r); };
       waiting.set(n, done);
-      document.dispatchEvent(new CustomEvent('pmf-rate-req', { detail: JSON.stringify({ n, lg: league }) }));
+      document.dispatchEvent(new CustomEvent('pmf-rate-req', { detail: JSON.stringify(v ? { n, lg: league, v: 1 } : { n, lg: league }) }));
       setTimeout(() => { if (waiting.delete(n)) done(null); }, 8000);
     });
-    rates.set(league, e);
+    cache.set(league, e);
     return e.p;
   }
+  const rate = league => ask(rates, league, false, okRate, 1800000);
+  const worth = league => ask(worths, league, true, okWorth, 60000);
 
   /* ---------- search ids are base64url(gzip(query JSON)) ---------- */
   function b64u(bytes) {
@@ -513,6 +529,128 @@
   }
   function paintSoon() { if (!paintTick) paintTick = setTimeout(paint, 50); }
 
+  /* ---------- price check: the cheapest listings of a search ---------- */
+  // One search sorted by price and one fetch of its first 10 results: the average of the 4 cheapest, in divines.
+  // Searches have tighter limits than fetches (account 3 per 5 s; IP 8 per 10 s, 15 per minute, 60 per 5 minutes
+  // with a 30 minute penalty, 600 per 3 h) and the page's own searches count too. So checks keep to a small share
+  // of them across tabs, stop while the server's counters are near a limit, run one at a time, and are refused
+  // rather than queued when a slot is more than a few seconds away.
+  const SLOG = 'pmf.searchlog';
+  const SBUDGET = [[5000, 1], [10000, 2], [60000, 6], [300000, 20], [10800000, 200]]; // [window ms, most checks]
+  const PC_WAIT = 8000; // longest wait for a slot
+  const timeout = ms => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
+  let memSlog = { s: [], hard: 0 };
+  function readSlog(now) {
+    let raw, l = null;
+    try { raw = localStorage.getItem(SLOG); } catch (e) { raw = undefined; }
+    if (raw === undefined) l = memSlog;
+    else {
+      try { l = JSON.parse(raw); } catch (e) { /* replaced below */ }
+      if (!obj(l) || !Array.isArray(l.s)) l = { s: [], hard: 0 };
+    }
+    const top = SBUDGET[SBUDGET.length - 1][0];
+    l.s = l.s.filter(t => typeof t === 'number' && t > now - top && t < now + 5000).sort((a, b) => a - b);
+    l.hard = Math.min(num0(l.hard), now + top);
+    return l;
+  }
+  function writeSlog(l) { memSlog = l; try { localStorage.setItem(SLOG, JSON.stringify(l)); } catch (e) { /* storage off */ } }
+  const slock = fn => (navigator.locks ? navigator.locks.request('pmf-search', () => fn()) : Promise.resolve().then(fn));
+  // takes a search slot (0), or says how long to wait for one
+  const takeSearch = () => slock(() => {
+    const now = Date.now(), l = readSlog(now);
+    let wait = Math.max(0, l.hard - now);
+    for (const [win, most] of SBUDGET) {
+      const inWin = l.s.filter(t => now - t < win);
+      if (inWin.length >= most) wait = Math.max(wait, inWin[inWin.length - most] + win - now + 250);
+    }
+    if (wait <= 0) { l.s.push(now); writeSlog(l); }
+    return wait;
+  });
+  const holdSearch = until => slock(() => { const l = readSlog(Date.now()); l.hard = Math.max(l.hard, until); writeSlog(l); });
+  // near a limit, or restricted: no checks until that window has passed
+  function searchLimits(h) {
+    const now = Date.now();
+    let until = 0;
+    for (const kind of ['account', 'ip']) {
+      const rules = (h.get('x-rate-limit-' + kind) || '').split(','), states = (h.get('x-rate-limit-' + kind + '-state') || '').split(',');
+      rules.forEach((r, i) => {
+        const [max, period] = r.split(':').map(Number), [hits, , restricted] = (states[i] || '').split(':').map(Number);
+        if (restricted > 0) until = Math.max(until, now + restricted * 1000);
+        else if (max > 0 && period > 0 && hits >= max - Math.max(1, Math.ceil(max * 0.25))) until = Math.max(until, now + period * 1000);
+      });
+    }
+    return until ? holdSearch(until) : Promise.resolve();
+  }
+  const retryMs = (h, dflt) => 1000 * (Number(h.get('retry-after')) || dflt);
+  async function slot(takeOne) {
+    const t0 = Date.now();
+    for (;;) {
+      const w = await takeOne();
+      if (w <= 0) return 0;
+      if (Date.now() - t0 + w > PC_WAIT) return w;
+      await sleep(w);
+    }
+  }
+  const none = () => ({ d: null, e: null, n: 0, l: [] });
+  async function check(id, lg) {
+    if (!LG_RE.test(lg)) return { err: 1 };
+    const q = await decodeId(id);
+    if (!obj(q)) return { err: 1 };
+    const league = leagueName(lg), vals = worth(league), ex = rate(league);
+    let w = await slot(takeSearch);
+    if (w > 0) return { wait: w };
+    let r, j;
+    try {
+      r = await nativeFetch(location.origin + '/api/trade2/search/poe2/' + lg, {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: q, sort: { price: 'asc' } }), signal: timeout(15000),
+      });
+      await searchLimits(r.headers);
+      if (r.status === 429) { const ms = retryMs(r.headers, 60); await holdSearch(Date.now() + ms); return { wait: ms }; }
+      j = await r.json();
+    } catch (e) { return { err: 1 }; }
+    if (!r.ok || !obj(j) || typeof j.id !== 'string' || !ID_RE.test(j.id) || !Array.isArray(j.result)) return { err: 1 };
+    const ids = j.result.filter(x => typeof x === 'string' && ID_RE.test(x)).slice(0, 10);
+    if (!ids.length) return none();
+    w = await slot(() => take(true));
+    if (w > 0) return { wait: w };
+    let items;
+    try {
+      const f = await nativeFetch(location.origin + '/api/trade2/fetch/' + ids.join(',') + '?query=' + j.id + '&realm=poe2',
+        { credentials: 'same-origin', signal: timeout(15000) });
+      limits(f.headers);
+      if (f.status === 429) { hold(f.headers); return { wait: retryMs(f.headers, 10) }; }
+      const fj = await f.json();
+      if (!f.ok || !obj(fj) || !Array.isArray(fj.result)) return { err: 1 };
+      items = fj.result;
+    } catch (e) { return { err: 1 }; }
+    const mv = await vals, xr = await ex;
+    const m = mv || (xr > 0 ? { divine: 1, exalted: 1 / xr } : { divine: 1 });
+    const got = [];
+    let skipped = 0;
+    for (const x of items) {
+      const p = obj(x) && obj(x.listing) && obj(x.listing.price) ? x.listing.price : null;
+      const a = p ? Number(p.amount) : 0, c = p && typeof p.currency === 'string' ? p.currency : '';
+      if (!(a > 0 && isFinite(a)) || !c) continue;
+      if (m[c] > 0) got.push({ a, c, d: a * m[c] }); else skipped++;
+    }
+    // a rare currency with no value is left out; without poe.ninja's values the average would be wrong
+    if (skipped && (!mv || !got.length)) return { err: 1 };
+    if (!got.length) return none();
+    got.sort((x, y) => x.d - y.d);
+    const top = got.slice(0, 4);
+    const d = top.reduce((s, x) => s + x.d, 0) / top.length;
+    const e = m.exalted > 0 ? d / m.exalted : null; // same values, so exalt listings stay exact
+    return { d, e, n: top.length, l: top.map(x => [x.a, x.c]) };
+  }
+  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]] }, or { wait: ms }, or { err }
+  let pcChain = Promise.resolve();
+  function price(id, lg) {
+    const p = pcChain.then(() => check(String(id || ''), String(lg || '')));
+    pcChain = p.catch(() => {});
+    return p.catch(() => ({ err: 1 }));
+  }
+
   /* ---------- lifecycle ---------- */
   function begin(cur) {
     begun = true;
@@ -717,7 +855,7 @@
   }, 1000);
   new MutationObserver(() => { if (colorOf.size) paintSoon(); }).observe(document.documentElement, { childList: true, subtree: true });
 
-  window.__pmfLive = { launch, open, stop, sync, status, liveId, cachedLiveId, same, uncap };
+  window.__pmfLive = { launch, open, stop, sync, status, liveId, cachedLiveId, same, uncap, price };
 
   (function wait(n) {
     const el = document.querySelector('#trade');

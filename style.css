@@ -159,3 +159,9 @@
 .pmf-bm-div { width: 18px; height: 18px; }
 .pmf-bm-mp:not(.pmf-on) .pmf-bm-div { opacity: .35; filter: grayscale(1); }
 .pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; }
+.pmf-bm-btn.pmf-bm-pc { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; font-size: 13px; color: #b5b5b5; background: none; border-color: transparent; white-space: nowrap; }
+.pmf-bm-btn.pmf-bm-pc:hover { color: #fff; border-color: transparent; }
+.pmf-bm-pc.pmf-none .pmf-bm-div { opacity: .2; filter: grayscale(1); }
+.pmf-bm-pc.pmf-none:hover .pmf-bm-div { opacity: .6; }
+.pmf-bm-btn.pmf-bm-pc.pmf-run { color: #777; }
+.pmf-bm-btn.pmf-bm-pc.pmf-bad { color: #d06262; }

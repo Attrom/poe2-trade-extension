@@ -1,46 +1,51 @@
-// Divine -> exalted rate from poe.ninja, for the max price of live searches. The trade page can't fetch it
-// itself (poe.ninja sends no CORS headers), so bridge.js asks here. A rate is kept 30 minutes per league,
-// a failed lookup is not retried for 5 minutes, and requests for the same league share one fetch.
+// Currency values from poe.ninja: the divine -> exalted rate for the max price of live searches, and what each
+// currency is worth in divines for price checks. The trade page can't fetch them itself (poe.ninja sends no CORS
+// headers), so bridge.js asks here. Values are kept 30 minutes per league, a failed lookup is not retried for
+// 5 minutes, and requests for the same league share one fetch.
 const TTL = 30 * 60 * 1000, FAIL_TTL = 5 * 60 * 1000;
 const inflight = new Map();
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (!msg || msg.q !== 'pmf-rate' || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;
+  if (!msg || (msg.q !== 'pmf-rate' && msg.q !== 'pmf-values') || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;
   let p = inflight.get(msg.lg);
   if (!p) {
-    p = rate(msg.lg).catch(() => null).finally(() => inflight.delete(msg.lg));
+    p = load(msg.lg).catch(() => null).finally(() => inflight.delete(msg.lg));
     inflight.set(msg.lg, p);
   }
-  p.then(reply);
+  p.then(v => reply(msg.q === 'pmf-rate' ? (v && v.r) || null : (v && v.m) || null));
   return true;
 });
 
-async function rate(league) {
+// { r: exalted per divine, m: { currency id: value in divines } }
+async function load(league) {
   const key = 'pmf.rate.' + league;
   const got = (await chrome.storage.local.get(key))[key] || {};
-  const last = got.r > 0 ? got.r : null, now = Date.now();
-  if ((last && now - got.t < TTL) || now - (got.f || 0) < FAIL_TTL) return last;
-  let r = NaN;
+  const lastM = got.m && typeof got.m === 'object' ? got.m : null;
+  const last = got.r > 0 ? { r: got.r, m: lastM } : null, now = Date.now();
+  if ((last && lastM && now - got.t < TTL) || now - (got.f || 0) < FAIL_TTL) return last;
+  let r = NaN, m = null;
   try {
     const res = await fetch('https://poe.ninja/poe2/api/economy/exchange/current/overview?league=' + encodeURIComponent(league) + '&type=Currency',
       { signal: AbortSignal.timeout(8000) });
     if (res.ok) {
       const d = await res.json();
       const core = d && d.core;
-      if (core && core.primary === 'divine') {
-        r = core.rates ? Number(core.rates.exalted) : NaN;
-        if (!(r > 0) && Array.isArray(d.lines)) {
-          const ex = d.lines.find(l => l && l.id === 'exalted');
-          r = ex && ex.primaryValue > 0 ? 1 / ex.primaryValue : NaN;
+      if (core && core.primary === 'divine' && Array.isArray(d.lines)) {
+        m = { divine: 1 };
+        for (const l of d.lines) {
+          if (l && typeof l.id === 'string' && /^[a-z0-9-]{1,60}$/.test(l.id) && l.primaryValue > 0 && isFinite(l.primaryValue)) m[l.id] = l.primaryValue;
         }
+        m.divine = 1;
+        r = core.rates ? Number(core.rates.exalted) : NaN;
+        if (!(r > 0) && m.exalted > 0) r = 1 / m.exalted;
       }
     }
   } catch (e) { /* offline, slow or poe.ninja down */ }
-  if (r > 0 && isFinite(r)) {
-    await chrome.storage.local.set({ [key]: { r, t: Date.now() } });
-    return r;
+  if (r > 0 && isFinite(r) && m) {
+    await chrome.storage.local.set({ [key]: { r, m, t: Date.now() } });
+    return { r, m };
   }
-  // no rate (or a league poe.ninja doesn't track): keep the last good one, and don't ask again for a while
-  await chrome.storage.local.set({ [key]: { r: last, t: got.t || 0, f: Date.now() } });
+  // nothing (or a league poe.ninja doesn't track): keep the last good values, and don't ask again for a while
+  await chrome.storage.local.set({ [key]: { r: last && last.r, m: lastM, t: got.t || 0, f: Date.now() } });
   return last;
 }
