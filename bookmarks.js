@@ -491,6 +491,13 @@
   }
   const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
   const short = v => String(v >= 1000 ? Math.round(v) : Math.round(v * 100) / 100 || 0.01); // 2 decimals at most
+  // a number with its decimal point in a span of its own, drawn bigger so it can't be missed
+  function num(text) {
+    const f = document.createDocumentFragment(), i = text.indexOf('.');
+    if (i < 0) { f.append(text); return f; }
+    f.append(text.slice(0, i), el('span', 'pmf-dot', '.'), text.slice(i + 1));
+    return f;
+  }
   const CUR = { divine: 'div', exalted: 'ex', chaos: 'c' };
   // any currency's icon and name: the site's exchange list has them all
   function curIcon(c) {
@@ -576,12 +583,10 @@
     } else {
       if (!pc.n) chip.textContent = '–';
       else if (pc.c && pc.a > 0) { // in the most valuable currency with an average of at least 1
-        chip.textContent = short(pc.a);
-        chip.append(curIcon(pc.c));
+        chip.append(num(short(pc.a)), curIcon(pc.c));
       } else { // checked by an older version
         const ex = pc.d < 1 && pc.e > 0;
-        chip.textContent = short(ex ? pc.e : pc.d);
-        chip.append(icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
+        chip.append(num(short(ex ? pc.e : pc.d)), icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
       }
       const of = pc.f != null ? ' of ' + pc.f : '';
       const what = (!pc.n ? 'No listings' : pc.n === 1 ? 'The cheapest' + of + ' listings' : 'Average of the ' + pc.n + ' cheapest' + of + ' listings') + (pc.n && pc.d == null ? ', in ' + curName(pc.c) : '');
@@ -878,8 +883,9 @@
       // max price for live search: click the number to edit it, the icon to switch divines / exalts
       const on = b.mp > 0, u = unitOf(b);
       const chip = el('span', 'pmf-bm-mp' + (on ? ' pmf-on' : ''));
-      const val = tip(button('\u2264' + (on ? b.mp : 0), 'pmf-bm-mpv', () => editPrice(row, b.k)),
+      const val = tip(button('', 'pmf-bm-mpv', () => editPrice(row, b.k)),
         on ? 'Max price for live search, click to change' : 'No max price for live search, click to set one');
+      val.append(num('\u2264' + (on ? b.mp : 0)));
       const turn = back => { const o = byKey(b.k); if (o) { setUnit(o, stepUnit(unitOf(o), back)); commit(); } };
       const unit = tip(button('', 'pmf-bm-mpu', () => turn(false)), unitTip(u));
       unit.dataset.u = u;
