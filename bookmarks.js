@@ -535,7 +535,7 @@
   const NS = 'http://www.w3.org/2000/svg';
   const ICONS = {
     chev: ['M9 5.5l6.5 6.5-6.5 6.5'], // folder open / closed (turned down when open)
-    upd: ['M3.5 13.5h7v7h-7z', 'M14 5.5v-2h2', 'M19 3.5h2v2', 'M21 8.5v2h-2', 'M16 10.5h-2v-2', 'M7 13.5v-3.5a4.5 4.5 0 0 1 4.5-4.5h.5', 'M9.8 3.2l2.3 2.3-2.3 2.3'], // replace: new square into the old (dashed) one
+    upd: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M9.2 8h5.6', 'M12.8 6l2 2-2 2', 'M14.8 12.3H9.2', 'M11.2 10.3l-2 2 2 2'], // bookmark with swap arrows: replace it
     add: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M12 7.5v6M9 10.5h6'], // bookmark with a plus
     sub: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z', 'M12 10.5v6M9 13.5h6'], // folder with a plus
   };
