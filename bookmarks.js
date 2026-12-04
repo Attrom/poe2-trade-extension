@@ -26,7 +26,7 @@
   const stepUnit = (u, back) => UNITS[(UNITS.indexOf(u) + (back ? UNITS.length - 1 : 1)) % UNITS.length];
   const setUnit = (o, u) => { if (u === 'div') delete o.mu; else o.mu = u; };
   const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
-  let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
+  let panel = null, list = null, saveBtn = null, undoBtn = null, leagueSel = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
   let press = null, swallow = false; // mouse down on a row, to move it (drag up/down) or delete it (swipe left or right)
   const undoStack = []; // JSON snapshots taken before each change, newest last
@@ -160,10 +160,16 @@
     const id = m[3] && m[3] !== 'live' && ID_RE.test(m[3]) ? m[3] : null;
     return { type: m[1], lg: m[2], id };
   }
-  const href = b => {
-    const w = where();
-    return '/trade2/' + b.type + '/poe2/' + ((w && w.lg) || b.lg) + '/' + b.id;
-  };
+  // the league every bookmark opens, runs live and checks prices in: the one picked in the panel, else the page's
+  const LEAGUE = 'pmf.league'; // localStorage: the picked league (the site's id, e.g. "Runes of Aldur")
+  let leagues = []; // the site's own list for this realm: [{ id, text }]
+  function pickedLeague() {
+    let v = null;
+    try { v = localStorage.getItem(LEAGUE); } catch (e) { /* none */ }
+    return v && leagues.some(l => l.id === v) ? v : null;
+  }
+  const leagueOf = b => { const v = pickedLeague(); if (v) return encodeURIComponent(v); const w = where(); return (w && w.lg) || b.lg; };
+  const href = b => '/trade2/' + b.type + '/poe2/' + leagueOf(b) + '/' + b.id;
   function defaultTitle() {
     try {
       const p = store.state.persistent;
@@ -393,7 +399,7 @@
   /* ---------- live search ---------- */
   const liveApi = () => window.__pmfLive;
   const liveItems = f => bookmarksIn(f).filter(b => b.type === 'search');
-  const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
+  const liveLg = leagueOf;
   // live searches use the max price whenever it is above 0
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mp > 0, mu: b.mu });
   // a folder's searches (its subfolders' too) as one multi live search in this tab; again to stop it
@@ -728,6 +734,19 @@
     saveBtn = tip(button('Save search', 'pmf-bm-main', () => addCurrent(null)), 'Save the search on the page to the first folder');
     undoBtn = tip(button('Undo', '', undo), 'Undo the last change');
     head.append(saveBtn, tip(button('New folder', '', () => addFolder(null)), 'New folder at the top level'), undoBtn);
+    if (leagues.length) {
+      leagueSel = el('select', 'pmf-bm-league');
+      for (const l of leagues) { const o = el('option', '', l.text); o.value = l.id; leagueSel.append(o); }
+      tip(leagueSel, 'League for every bookmark: opening, live search and price check');
+      leagueSel.addEventListener('change', () => {
+        try { localStorage.setItem(LEAGUE, leagueSel.value); } catch (e) { /* this page only */ }
+        hideTip();
+        render();
+      });
+      leagueSel.addEventListener('mousedown', hideTip);
+      window.addEventListener('storage', ev => { if (ev.key === LEAGUE) render(); });
+      head.append(leagueSel);
+    }
     list = el('div', 'pmf-bm-list');
     list.addEventListener('scroll', hideTip);
     const foot = el('div', 'pmf-bm-foot');
@@ -760,6 +779,12 @@
     hideTip();
     const w = where();
     saveBtn.disabled = !(w && w.id && data);
+    if (leagueSel) { // shows the picked league, else the page's
+      let page = null;
+      try { page = w ? decodeURIComponent(w.lg) : null; } catch (e) { /* odd path */ }
+      const v = pickedLeague() || (leagues.some(l => l.id === page) ? page : leagues[0].id);
+      if (leagueSel.value !== v) leagueSel.value = v;
+    }
     undoBtn.style.display = undoStack.length ? '' : 'none';
     if (!data) return;
     const scroll = list.scrollTop;
@@ -873,6 +898,10 @@
     store = app.config.globalProperties.$store;
     findLabels((st.__v_raw || st).propertyFilters);
     exFlat = (st.__v_raw || st).exchangeDataFlat || null;
+    const ls = (st.__v_raw || st).leagues, realm = (st.__v_raw || st).realm || 'poe2';
+    leagues = (Array.isArray(ls) ? ls : [])
+      .filter(l => l && typeof l.id === 'string' && l.id && (!l.realm || l.realm === realm))
+      .map(l => ({ id: l.id, text: String(l.text || l.id).replace(/^PoE ?2 - /i, '') }));
     buildPanel();
     lastPath = location.pathname;
     render();
