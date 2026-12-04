@@ -114,8 +114,6 @@
 .pmf-bm-item:hover, .pmf-bm-fhead:hover { background: #222; }
 .pmf-bm-title { color: #c8c8c8; text-decoration: none; }
 .pmf-bm-title:hover { color: #fff; text-decoration: none; }
-.pmf-bm-live { color: #777; font-size: 13px; text-decoration: none; }
-.pmf-bm-live:hover { color: #e2c48a; text-decoration: none; }
 .pmf-bm-cur .pmf-bm-title { color: #e2c48a; }
 .pmf-bm-acts { display: none; gap: 2px; }
 .pmf-bm-item:hover .pmf-bm-acts, .pmf-bm-fhead:hover .pmf-bm-acts { display: flex; }
@@ -149,11 +147,18 @@
 .pmf-bm-item.pmf-lw { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--pmf-c) 30%, transparent); }
 .pmf-bm-item.pmf-lo { box-shadow: inset 3px 0 0 #8a2b2b; }
 .pmf-bm-item.pmf-over[data-pmf-c], .pmf-bm-item.pmf-over.pmf-lo { box-shadow: inset 0 2px 0 #e2c48a, inset 3px 0 0 var(--pmf-c, #8a2b2b); }
-.pmf-bm-btn.pmf-bm-bolt { padding: 0 4px; font-size: 13px; background: none; border-color: transparent; opacity: .45; }
+.pmf-bm-btn.pmf-bm-bolt { display: inline-flex; align-items: center; padding: 0 4px; background: none; border-color: transparent; opacity: .6; }
+.pmf-bm-live-ico { width: 17px; height: 17px; }
+.pmf-bm-live-ico circle { fill: currentColor; }
+.pmf-bm-live-ico path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pmf-bm-bolt.pmf-on .pmf-w1 { animation: pmf-wave 1.6s ease-in-out infinite; }
+.pmf-bm-bolt.pmf-on .pmf-w2 { animation: pmf-wave 1.6s ease-in-out .3s infinite; }
+@keyframes pmf-wave { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 .pmf-bm-btn.pmf-bm-bolt.pmf-on { opacity: 1; color: #e2c48a; }
-.pmf-bm-btn.pmf-bm-bolt:disabled { opacity: .15; }
-.pmf-bm-btn.pmf-bm-mp { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; font-size: 13px; color: #555; background: none; border-color: transparent; white-space: nowrap; }
-.pmf-bm-btn.pmf-bm-mp.pmf-on { color: #e2c48a; }
+.pmf-bm-btn.pmf-bm-bolt:disabled { opacity: .25; }
+.pmf-bm-mp { display: inline-flex; align-items: center; white-space: nowrap; }
+.pmf-bm-mp .pmf-bm-btn { display: inline-flex; align-items: center; padding: 0 1px; font-size: 13px; color: #555; background: none; border-color: transparent; }
+.pmf-bm-mp.pmf-on .pmf-bm-btn { color: #e2c48a; }
 .pmf-bm-div { width: 18px; height: 18px; }
 .pmf-bm-mp:not(.pmf-on) .pmf-bm-div { opacity: .35; filter: grayscale(1); }
 .pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; }

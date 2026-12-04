@@ -118,9 +118,9 @@
     const id = m[3] && m[3] !== 'live' && ID_RE.test(m[3]) ? m[3] : null;
     return { type: m[1], lg: m[2], id };
   }
-  const href = (b, live) => {
+  const href = b => {
     const w = where();
-    return '/trade2/' + b.type + '/poe2/' + ((w && w.lg) || b.lg) + '/' + b.id + (live ? '/live' : '');
+    return '/trade2/' + b.type + '/poe2/' + ((w && w.lg) || b.lg) + '/' + b.id;
   };
   function defaultTitle() {
     try {
@@ -197,8 +197,8 @@
     tog.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); }); // the box keeps the focus
     tog.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); unit = unit === 'ex' ? 'div' : 'ex'; show(); input.focus(); });
     box.append(input, tog);
-    const chip = row.querySelector('.pmf-bm-mp'), live = row.querySelector('.pmf-bm-live');
-    if (chip) chip.replaceWith(box); else if (live) live.before(box); else row.querySelector('.pmf-bm-title').after(box);
+    const chip = row.querySelector('.pmf-bm-mp');
+    if (chip) chip.replaceWith(box); else (row.querySelector('.pmf-bm-pc') || row.querySelector('.pmf-bm-title')).after(box);
     input.focus();
     input.select();
     wire(input, (ok, how) => {
@@ -261,7 +261,6 @@
   const liveApi = () => window.__pmfLive;
   const liveItems = f => f.items.filter(b => b.type === 'search');
   const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
-  const livePath = (lg, id) => '/trade2/search/poe2/' + lg + '/' + id + '/live';
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn, mu: b.mu });
   // a folder's searches as one multi live search in this tab; again to stop it
   function toggleLive(f) {
@@ -270,11 +269,6 @@
     if (st && st.key === f.k) { L.stop(); return; }
     const items = liveItems(f);
     if (items.length) L.launch(items.map(plain), liveLg(items[0]), f.k);
-  }
-  // one bookmark live, with its max price when that is on
-  function openLive(b) {
-    const L = liveApi(), lg = liveLg(b);
-    if (L) L.open(plain(b), lg); else location.assign(livePath(lg, b.id));
   }
   // changes to the running folder (max price, added, removed) apply to its live search
   function syncLive() {
@@ -349,6 +343,25 @@
     img.draggable = false;
     img.addEventListener('error', () => img.replaceWith(document.createTextNode(' ' + alt)));
     return img;
+  }
+  // multi live search: a broadcast sign ((•)), its waves pulse while it runs
+  function liveIcon() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'pmf-bm-live-ico');
+    const dot = document.createElementNS(NS, 'circle');
+    dot.setAttribute('cx', '12');
+    dot.setAttribute('cy', '12');
+    dot.setAttribute('r', '2.2');
+    svg.append(dot);
+    for (const [d, c] of [['M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7', 'pmf-w1'], ['M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8', 'pmf-w2']]) {
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('class', c);
+      svg.append(path);
+    }
+    return svg;
   }
   function priceChip(b) {
     const st = checks.get(b.k), pc = b.pc;
@@ -449,7 +462,8 @@
       const fh = el('div', 'pmf-bm-fhead');
       draggable(fh, f.k);
       const running = !!live && live.key === f.k;
-      const bolt = button('\u26A1\uFE0E', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f));
+      const bolt = button('', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f));
+      bolt.append(liveIcon());
       bolt.disabled = !running && !liveItems(f).length;
       fh.append(el('span', 'pmf-bm-caret', f.open ? '▾' : '▸'), el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(f.items.length)), bolt);
       const acts = el('span', 'pmf-bm-acts');
@@ -470,29 +484,21 @@
           if (ls.s !== 'on') row.classList.add(ls.s === 'off' ? 'pmf-lo' : 'pmf-lw');
         }
         const a = el('a', 'pmf-bm-title', b.t);
-        a.href = href(b, false);
+        a.href = href(b);
         a.draggable = false;
         row.append(a);
         if (b.type === 'search') row.append(priceChip(b));
         if (b.type === 'search' && b.mp) {
-          const chip = button('\u2264' + b.mp, 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''), () => { b.mpOn = !b.mpOn; commit(); });
-          chip.append(b.mu === 'ex' ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
-          row.append(chip);
-        }
-        if (b.type === 'search') {
-          const l = el('a', 'pmf-bm-live', 'live');
-          l.href = href(b, true);
-          l.draggable = false;
-          l.addEventListener('click', ev => {
-            if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
-            ev.preventDefault();
-            openLive(b);
+          // the number turns it on or off, the icon switches divines / exalts
+          const chip = el('span', 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''));
+          const unit = button('', 'pmf-bm-mpu', () => {
+            if (b.mu === 'ex') delete b.mu; else b.mu = 'ex';
+            lastUnit = b.mu === 'ex' ? 'ex' : 'div';
+            commit();
           });
-          if (b.mpOn && b.mp && liveApi()) { // so a middle-click opens the capped search too
-            const lg = liveLg(b), id = liveApi().cachedLiveId(plain(b), lg);
-            if (ID_RE.test(String(id))) l.href = livePath(lg, id);
-          }
-          row.append(l);
+          unit.append(b.mu === 'ex' ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
+          chip.append(button('\u2264' + b.mp, 'pmf-bm-mpv', () => { b.mpOn = !b.mpOn; commit(); }), unit);
+          row.append(chip);
         }
         const ra = el('span', 'pmf-bm-acts');
         const upd = button('⟳', '', () => update(b.k));
