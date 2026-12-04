@@ -117,11 +117,9 @@
 .pmf-bm-live { color: #777; font-size: 13px; text-decoration: none; }
 .pmf-bm-live:hover { color: #e2c48a; text-decoration: none; }
 .pmf-bm-cur .pmf-bm-title { color: #e2c48a; }
-.pmf-bm-done .pmf-bm-title { color: #666; text-decoration: line-through; }
 .pmf-bm-acts { display: none; gap: 2px; }
 .pmf-bm-item:hover .pmf-bm-acts, .pmf-bm-fhead:hover .pmf-bm-acts { display: flex; }
 .pmf-bm-acts .pmf-bm-btn { padding: 0 5px; font-size: 15px; background: none; border-color: transparent; }
-.pmf-bm-acts .pmf-bm-btn.pmf-on { color: #7ccf6a; }
 .pmf-over { box-shadow: inset 0 2px 0 #e2c48a; }
 .pmf-bm-edit { flex: 1; min-width: 0; font: inherit; color: #e2c48a; background: #1e1e1e; border: 1px solid #6b5a3e; padding: 1px 4px; }
 

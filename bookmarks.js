@@ -8,7 +8,7 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn?, mu?, pc? }] }] }
+  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, mp?, mpOn?, mu?, pc? }] }] }
   // mp: max price for live search, in divines, or in exalts when mu is 'ex'; pc: last price check, see cleanPc
   let data = null;
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
@@ -30,7 +30,7 @@
       const items = [];
       for (const b of f.items) {
         if (!b || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) continue;
-        const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg), done: !!b.done };
+        const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg) };
         const mp = price(b.mp);
         if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; if (b.mu === 'ex') it.mu = 'ex'; }
         const pc = it.type === 'search' && cleanPc(b.pc);
@@ -143,7 +143,7 @@
     const w = where();
     if (!w || !w.id || !data) return;
     if (!folder) { if (!data.folders.length) data.folders.push(fresh().folders[0]); folder = data.folders[0]; }
-    const b = { k: uid(), t: defaultTitle(), type: w.type, id: w.id, lg: w.lg, done: false };
+    const b = { k: uid(), t: defaultTitle(), type: w.type, id: w.id, lg: w.lg };
     folder.items.push(b);
     folder.open = true;
     commit();
@@ -259,7 +259,7 @@
 
   /* ---------- live search ---------- */
   const liveApi = () => window.__pmfLive;
-  const liveItems = f => f.items.filter(b => b.type === 'search' && !b.done);
+  const liveItems = f => f.items.filter(b => b.type === 'search');
   const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
   const livePath = (lg, id) => '/trade2/search/poe2/' + lg + '/' + id + '/live';
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn, mu: b.mu });
@@ -276,7 +276,7 @@
     const L = liveApi(), lg = liveLg(b);
     if (L) L.open(plain(b), lg); else location.assign(livePath(lg, b.id));
   }
-  // changes to the running folder (max price, done, added, removed) apply to its live search
+  // changes to the running folder (max price, added, removed) apply to its live search
   function syncLive() {
     const L = liveApi(), st = L && L.status();
     if (!st || st.pending || !data) return;
@@ -455,7 +455,6 @@
       const acts = el('span', 'pmf-bm-acts');
       acts.append(
         button('+', '', () => addCurrent(f)),
-        button('✎', '', () => rename(fh.querySelector('.pmf-bm-fname'), f.k, 'n')),
         button('✕', 'pmf-bm-del', () => remove(f.k)));
       acts.firstChild.disabled = saveBtn.disabled;
       fh.append(acts);
@@ -463,7 +462,7 @@
       box.append(fh);
       if (f.open) for (const b of f.items) {
         const cur = isCurrent(b, w);
-        const row = el('div', 'pmf-bm-item' + (b.done ? ' pmf-bm-done' : '') + (cur ? ' pmf-bm-cur' : ''));
+        const row = el('div', 'pmf-bm-item' + (cur ? ' pmf-bm-cur' : ''));
         draggable(row, b.k);
         const ls = live && live.items[b.k];
         if (ls) {
@@ -501,8 +500,6 @@
         ra.append(upd);
         if (b.type === 'search') ra.append(button('\u2264', '', () => editPrice(row, b.k)));
         ra.append(
-          button('✎', '', () => rename(row.querySelector('.pmf-bm-title'), b.k, 't')),
-          button('✓', b.done ? 'pmf-on' : '', () => { b.done = !b.done; commit(); }),
           button('✕', 'pmf-bm-del', () => remove(b.k)));
         row.append(ra);
         box.append(row);
@@ -512,6 +509,17 @@
     list.scrollTop = scroll;
   }
   function later() { if (dirty && !editing && !drag && !pressed) { dirty = false; render(); } }
+  // F2 renames the bookmark or folder under the mouse, else the bookmark of the search on the page
+  function onKey(ev) {
+    if (ev.key !== 'F2' || ev.repeat || editing || !panel || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+    const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+    const n = panel.querySelector('.pmf-bm-item:hover, .pmf-bm-fhead:hover') || (typing ? null : panel.querySelector('.pmf-bm-cur'));
+    if (!n || !n.dataset.k) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (n.classList.contains('pmf-bm-fhead')) rename(n.querySelector('.pmf-bm-fname'), n.dataset.k, 'n');
+    else rename(n.querySelector('.pmf-bm-title'), n.dataset.k, 't');
+  }
   function refresh() { if (editing || drag || pressed) dirty = true; else render(); }
   let tick = 0;
   function onChange() {
@@ -546,6 +554,7 @@
     document.addEventListener('dragend', () => setTimeout(() => { pressed = false; later(); }, 0), true);
     document.addEventListener('pmf-live-sync', syncLive);
     document.addEventListener('pmf-live', refresh);
+    document.addEventListener('keydown', onKey, true);
     return true;
   }
 
