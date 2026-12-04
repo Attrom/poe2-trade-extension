@@ -9,9 +9,10 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   // { v: 2, folders: [folder] }, folder = { k, n, open, items: [bookmark or folder] },
-  // bookmark = { k, t, type, id, lg, mp?, mpOn?, mu?, pc? }
+  // bookmark = { k, t, type, id, lg, mp?, mpOn?, mu?, pc?, ic? }
   // mp: max price for live searches only (none = 0), in the currency mu (see UNITS; none = divines); mpOn: always true with
-  // mp, for older versions (they could switch a max price off: such a one loads as 0); pc: last price check, see cleanPc
+  // mp, for older versions (they could switch a max price off: such a one loads as 0); pc: last price check, see cleanPc;
+  // ic: a picture of the item (from the page's results or a price check)
   let data = null;
   const MAX_DEPTH = 8; // folder levels, the top one included
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
@@ -27,10 +28,10 @@
   const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
-  let press = null, swallow = false; // mouse down on a row, to move it (drag up/down) or delete it (swipe right)
+  let press = null, swallow = false; // mouse down on a row, to move it (drag up/down) or delete it (swipe left or right)
   const undoStack = []; // JSON snapshots taken before each change, newest last
   let base = null, baseSig = null; // snapshot of the data as last saved or loaded
-  let store = null, labels = {};
+  let store = null, labels = {}, exFlat = null;
 
   /* ---------- data ---------- */
   const isFolder = x => !!x && typeof x === 'object' && Array.isArray(x.items);
@@ -48,6 +49,8 @@
       }
       const pc = it.type === 'search' && cleanPc(b.pc);
       if (pc) it.pc = pc;
+      const ic = okIcon(b.ic);
+      if (ic) it.ic = ic;
       return it;
     };
     // past the deepest level a folder's bookmarks move up into its parent
@@ -63,6 +66,7 @@
     };
     return { v: 2, folders: d.folders.filter(isFolder).map(f => folder(f, 1)) };
   }
+  const okIcon = u => (typeof u === 'string' && u.length < 800 && /^https:\/\/(web\.poecdn\.com|www\.pathofexile\.com)\/gen\/image\/[A-Za-z0-9_\-\/.=%]+$/.test(u) ? u : null);
   const fresh = () => ({ v: 2, folders: [{ k: uid(), n: 'Bookmarks', open: true, items: [] }] });
   function price(v) {
     const n = Math.round(Number(String(v == null ? '' : v).trim().replace(',', '.')) * 100) / 100;
@@ -112,8 +116,8 @@
   function save() {
     document.dispatchEvent(new CustomEvent('pmf-bm-save', { detail: JSON.stringify(data) }));
   }
-  // folder collapse/expand and price checks are not changes worth undoing
-  const sig = d => JSON.stringify(d, (k, v) => (k === 'open' || k === 'pc' ? undefined : v));
+  // folder collapse/expand, price checks and item pictures are not changes worth undoing
+  const sig = d => JSON.stringify(d, (k, v) => (k === 'open' || k === 'pc' || k === 'ic' ? undefined : v));
   function snap() { base = JSON.stringify(data); baseSig = sig(data); }
   // merge: fold this change into the previous undo step (naming something just added)
   function commit(merge) {
@@ -138,6 +142,7 @@
         const c = now.get(x.k);
         if (!c || isFolder(c) !== isFolder(x)) return;
         if (isFolder(x)) { x.open = c.open; return; }
+        if (c.ic && !x.ic) x.ic = c.ic;
         if (c.id !== x.id) return; // keep the latest price check of the same search
         if (c.pc) x.pc = c.pc; else delete x.pc;
       });
@@ -169,6 +174,33 @@
     } catch (e) { /* fall through */ }
     return 'Search';
   }
+  // a picture of what the page shows: the first result of its search, or the first currency wanted on the exchange
+  function pageIcon(w) {
+    try {
+      if (w.type === 'exchange') {
+        const want = store.state.persistent.exchange.want, id = Array.isArray(want) ? want[0] : null;
+        const e = id && exFlat && exFlat[id];
+        return e && typeof e.image === 'string' ? okIcon(new URL(e.image, location.href).href) : null;
+      }
+      const act = store.state.transient.search.active;
+      if (!act || act.id !== w.id) return null; // results of another search
+      const r = Array.isArray(act.results) ? act.results[0] : null;
+      const x = r && Array.isArray(r.result) && r.items ? r.items[r.result[0]] : null;
+      return x && x.item ? okIcon(x.item.icon) : null;
+    } catch (e) { return null; }
+  }
+  // bookmarks of the page's search with no picture yet get one from its results (not an undo step)
+  function fillIcons() {
+    const w = where();
+    if (!w || !w.id || !data || editing || drag) return;
+    let ic, changed = false;
+    eachNode(b => {
+      if (isFolder(b) || b.ic || !isCurrent(b, w)) return;
+      if (ic === undefined) ic = pageIcon(w);
+      if (ic) { b.ic = ic; changed = true; }
+    });
+    if (changed) { snap(); save(); refresh(); }
+  }
   function findLabels(o, depth = 0) {
     if (!o || typeof o !== 'object' || depth > 8) return;
     if (o.id === 'category' && o.option && Array.isArray(o.option.options)) { for (const x of o.option.options) if (x.id) labels[x.id] = x.text; return; }
@@ -184,6 +216,8 @@
     if (fk && !isFolder(folder)) return;
     if (!folder) { if (!data.folders.length) data.folders.push(fresh().folders[0]); folder = data.folders[0]; }
     const b = { k: uid(), t: defaultTitle(), type: w.type, id: w.id, lg: w.lg };
+    const ic = pageIcon(w);
+    if (ic) b.ic = ic;
     folder.items.push(b);
     folder.open = true;
     commit();
@@ -387,6 +421,8 @@
       const b = byKey(k);
       if (!b || isFolder(b) || !ID_RE.test(String(id))) return;
       if (b.id !== String(id)) delete b.pc;
+      const ic = pageIcon(c);
+      if (ic) b.ic = ic;
       b.id = String(id);
       b.type = c.type;
       b.lg = c.lg;
@@ -418,6 +454,7 @@
         const pc = cleanPc({ d: res.d, e: res.e, n: res.n, l: res.l, t: Date.now() });
         if (pc) {
           o.pc = pc;
+          if (!o.ic && okIcon(res.ic)) o.ic = res.ic;
           snap(); // not an undo step
           save();
           refresh();
@@ -553,7 +590,7 @@
     if (tipFor && !(ev.relatedTarget && tipFor.contains(ev.relatedTarget))) hideTip();
   }
 
-  /* ---------- moving rows (drag up or down) and deleting them (swipe right) ---------- */
+  /* ---------- moving rows (drag up or down) and deleting them (swipe left or right) ---------- */
   // where the moved folder or bookmark lands if dropped on this row: 'before' it, 'into' a folder, or nowhere (null)
   function dropMode(src, k, y, node) {
     if (src === k || !data) return null;
@@ -618,7 +655,8 @@
   function onMove(ev) {
     const p = press;
     if (!p) return;
-    if (!(ev.buttons & 1)) { endPress(p); press = null; later(); return; } // let go outside the window
+    if (!(ev.buttons & 1)) { if (!p.cancelled) endPress(p); press = null; later(); return; } // let go outside the window
+    if (p.cancelled) return;
     const dx = ev.clientX - p.x, dy = ev.clientY - p.y;
     if (!p.mode) {
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
@@ -630,14 +668,14 @@
     }
     ev.preventDefault();
     if (p.mode === 'swipe') {
-      const x = Math.max(0, dx);
-      p.go = x >= Math.min(140, p.w * 0.35);
-      p.node.style.setProperty('--sx', x + 'px');
+      p.go = Math.abs(dx) >= Math.min(140, p.w * 0.35);
+      p.node.style.setProperty('--sx', dx + 'px');
+      p.node.classList.toggle('pmf-swipe-l', dx < 0); // the bin shows on the side the row leaves
       p.node.classList.toggle('pmf-swipe-go', p.go);
     } else dragOver(p, ev);
   }
   function endPress(p) {
-    p.node.classList.remove('pmf-dragging', 'pmf-swiping', 'pmf-swipe-go', 'pmf-swipe-back');
+    p.node.classList.remove('pmf-dragging', 'pmf-swiping', 'pmf-swipe-go', 'pmf-swipe-back', 'pmf-swipe-l');
     p.node.style.removeProperty('--sx');
     if (panel) panel.classList.remove('pmf-drag-on');
     clearMarks();
@@ -648,6 +686,7 @@
     press = null;
     if (!p || !p.mode) return;
     swallow = true; // the click that follows is not a click on the row
+    if (p.cancelled) { setTimeout(() => { swallow = false; }, 0); return; }
     setTimeout(() => { swallow = false; }, 0);
     if (p.mode === 'drag') {
       const t = p.target;
@@ -663,10 +702,11 @@
       setTimeout(() => endPress(p), 160);
     }
   }
-  function cancelPress() {
+  // keep: Esc with the button still down; the release that follows is not a click either
+  function cancelPress(keep) {
     const p = press;
-    press = null;
-    if (p && p.mode) { endPress(p); later(); }
+    press = keep && p && p.mode ? p : null;
+    if (p && p.mode && !p.cancelled) { p.cancelled = true; endPress(p); later(); }
   }
 
   /* ---------- view ---------- */
@@ -764,10 +804,19 @@
       if (ls.c != null) row.setAttribute('data-pmf-c', String(ls.c));
       if (ls.s !== 'on') row.classList.add(ls.s === 'off' ? 'pmf-lo' : 'pmf-lw');
     }
+    const pic = el('span', 'pmf-bm-ico');
+    if (b.ic) {
+      const img = el('img');
+      img.src = b.ic;
+      img.alt = '';
+      img.draggable = false;
+      img.addEventListener('error', () => img.remove());
+      pic.append(img);
+    }
     const a = el('a', 'pmf-bm-title', b.t);
     a.href = href(b);
     a.draggable = false;
-    row.append(a);
+    row.append(pic, a);
     if (b.type === 'search') row.append(priceChip(b));
     if (b.type === 'search') {
       // max price for live search: click the number to edit it, the icon to switch divines / exalts
@@ -793,7 +842,7 @@
   function later() { if (dirty && !editing && !drag && !pressed) { dirty = false; render(); } }
   // F2 renames the bookmark or folder under the mouse, else the bookmark of the search on the page
   function onKey(ev) {
-    if (ev.key === 'Escape' && press && press.mode) { ev.preventDefault(); ev.stopPropagation(); cancelPress(); return; }
+    if (ev.key === 'Escape' && press && press.mode) { ev.preventDefault(); ev.stopPropagation(); cancelPress(true); return; }
     if (pick) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeExport(); } return; }
     if (ev.key !== 'F2' || ev.repeat || editing || !panel || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
     const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
@@ -811,6 +860,7 @@
     tick = setTimeout(() => {
       tick = 0;
       if (location.pathname !== lastPath) { lastPath = location.pathname; if (!editing) render(); }
+      fillIcons();
     }, 100);
   }
 
@@ -822,6 +872,7 @@
     if (!app || !st) return false;
     store = app.config.globalProperties.$store;
     findLabels((st.__v_raw || st).propertyFilters);
+    exFlat = (st.__v_raw || st).exchangeDataFlat || null;
     buildPanel();
     lastPath = location.pathname;
     render();

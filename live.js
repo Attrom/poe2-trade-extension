@@ -629,14 +629,17 @@
     }
     // a rare currency with no value is left out; without poe.ninja's values the average would be wrong
     if (skipped && (!mv || !got.length)) return { err: 1 };
-    if (!got.length) return none();
+    const pic = items.find(x => obj(x) && obj(x.item) && typeof x.item.icon === 'string');
+    const ic = pic ? pic.item.icon : null; // a picture of the item, for the bookmark
+    if (!got.length) return Object.assign(none(), { ic });
     got.sort((x, y) => x.d - y.d);
     const top = got.slice(0, 4);
     const d = top.reduce((s, x) => s + x.d, 0) / top.length;
     const e = m.exalted > 0 ? d / m.exalted : null; // same values, so exalt listings stay exact
-    return { d, e, n: top.length, l: top.map(x => [x.a, x.c]) };
+    return { d, e, n: top.length, l: top.map(x => [x.a, x.c]), ic };
   }
-  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]] }, or { wait: ms }, or { err }
+  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]], ic: item picture }, or
+  // { wait: ms }, or { err }
   let pcChain = Promise.resolve();
   function price(id, lg) {
     const p = pcChain.then(() => check(String(id || ''), String(lg || '')));
