@@ -8,40 +8,51 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, mp?, mpOn?, mu?, pc? }] }] }
+  // { v: 2, folders: [folder] }, folder = { k, n, open, items: [bookmark or folder] },
+  // bookmark = { k, t, type, id, lg, mp?, mpOn?, mu?, pc? }
   // mp: max price for live search, in divines, or in exalts when mu is 'ex'; pc: last price check, see cleanPc
   let data = null;
+  const MAX_DEPTH = 8; // folder levels, the top one included
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
   const EX_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png';
   const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
+  let press = null, swallow = false; // mouse down on a row, to move it (drag up/down) or delete it (swipe right)
   let lastUnit = 'div'; // unit of the last max price set, for the next new one
   const undoStack = []; // JSON snapshots taken before each change, newest last
   let base = null, baseSig = null; // snapshot of the data as last saved or loaded
   let store = null, labels = {};
 
   /* ---------- data ---------- */
+  const isFolder = x => !!x && typeof x === 'object' && Array.isArray(x.items);
   function clean(d) {
     if (!d || !Array.isArray(d.folders)) return null;
-    const folders = [];
-    for (const f of d.folders) {
-      if (!f || !Array.isArray(f.items)) continue;
-      const items = [];
-      for (const b of f.items) {
-        if (!b || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) continue;
-        const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg) };
-        const mp = price(b.mp);
-        if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; if (b.mu === 'ex') it.mu = 'ex'; }
-        const pc = it.type === 'search' && cleanPc(b.pc);
-        if (pc) it.pc = pc;
-        items.push(it);
+    const seen = new Set();
+    const key = k => { let s = String(k || ''); if (!s || seen.has(s)) s = uid(); seen.add(s); return s; };
+    const bookmark = b => {
+      if (!b || typeof b !== 'object' || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) return null;
+      const it = { k: key(b.k), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg) };
+      const mp = price(b.mp);
+      if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; if (b.mu === 'ex') it.mu = 'ex'; }
+      const pc = it.type === 'search' && cleanPc(b.pc);
+      if (pc) it.pc = pc;
+      return it;
+    };
+    // past the deepest level a folder's bookmarks move up into its parent
+    const flat = (f, out) => { for (const x of f.items) { if (isFolder(x)) flat(x, out); else { const b = bookmark(x); if (b) out.push(b); } } };
+    const folder = (f, depth) => {
+      const out = { k: key(f.k), n: String(f.n || 'Folder'), open: f.open !== false, items: [] };
+      for (const x of f.items) {
+        if (!isFolder(x)) { const b = bookmark(x); if (b) out.items.push(b); }
+        else if (depth < MAX_DEPTH) out.items.push(folder(x, depth + 1));
+        else flat(x, out.items);
       }
-      folders.push({ k: String(f.k || uid()), n: String(f.n || 'Folder'), open: f.open !== false, items });
-    }
-    return { v: 1, folders };
+      return out;
+    };
+    return { v: 2, folders: d.folders.filter(isFolder).map(f => folder(f, 1)) };
   }
-  const fresh = () => ({ v: 1, folders: [{ k: uid(), n: 'Bookmarks', open: true, items: [] }] });
+  const fresh = () => ({ v: 2, folders: [{ k: uid(), n: 'Bookmarks', open: true, items: [] }] });
   function price(v) {
     const n = Math.round(Number(String(v == null ? '' : v).trim().replace(',', '.')) * 100) / 100;
     return n > 0 && n <= 1e6 ? n : 0;
@@ -61,6 +72,22 @@
     return { d: n ? d : null, e: n ? val(p.e) : null, n, t, l };
   }
 
+  // where a folder or bookmark is: the list holding it, its index there, and the folder of that list (null: top level)
+  function find(k, items = data ? data.folders : [], parent = null) {
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i];
+      if (x.k === k) return { list: items, i, node: x, parent };
+      if (isFolder(x)) { const r = find(k, x.items, x); if (r) return r; }
+    }
+    return null;
+  }
+  const byKey = k => { const r = find(k); return r ? r.node : null; };
+  const bookmarksIn = (f, out = []) => { for (const x of f.items) { if (isFolder(x)) bookmarksIn(x, out); else out.push(x); } return out; };
+  const contains = (f, k) => f.items.some(x => x.k === k || (isFolder(x) && contains(x, k)));
+  function eachNode(fn, items = data ? data.folders : []) { for (const x of items) { fn(x); if (isFolder(x)) eachNode(fn, x.items); } }
+  function depthOf(k) { let d = 0; for (let r = find(k); r; r = r.parent ? find(r.parent.k) : null) d++; return d; }
+  const height = f => 1 + f.items.filter(isFolder).reduce((m, x) => Math.max(m, height(x)), 0);
+
   document.addEventListener('pmf-bm-data', ev => {
     let d = null;
     try { d = clean(JSON.parse(ev.detail)); } catch (e) { /* keep current */ }
@@ -68,7 +95,7 @@
     if (d && data && JSON.stringify(d) === JSON.stringify(clean(data))) return;
     data = d || data || fresh();
     snap();
-    if (!editing) render();
+    refresh();
     syncLive();
   });
   function save() {
@@ -93,17 +120,16 @@
   function undo() {
     const prev = undoStack.pop();
     if (prev && data) {
-      const open = new Map(data.folders.map(f => [f.k, f.open])), now = new Map();
-      for (const f of data.folders) for (const b of f.items) now.set(b.k, b);
+      const now = new Map();
+      eachNode(x => now.set(x.k, x));
       data = clean(JSON.parse(prev)) || data;
-      for (const f of data.folders) {
-        if (open.has(f.k)) f.open = open.get(f.k);
-        for (const b of f.items) { // keep the latest price check of the same search
-          const c = now.get(b.k);
-          if (!c || c.id !== b.id) continue;
-          if (c.pc) b.pc = c.pc; else delete b.pc;
-        }
-      }
+      eachNode(x => {
+        const c = now.get(x.k);
+        if (!c || isFolder(c) !== isFolder(x)) return;
+        if (isFolder(x)) { x.open = c.open; return; }
+        if (c.id !== x.id) return; // keep the latest price check of the same search
+        if (c.pc) x.pc = c.pc; else delete x.pc;
+      });
       snap();
       save();
     }
@@ -139,9 +165,12 @@
   }
 
   /* ---------- actions ---------- */
-  function addCurrent(folder) {
+  // the page's search into a folder (by key), or into the first folder
+  function addCurrent(fk) {
     const w = where();
     if (!w || !w.id || !data) return;
+    let folder = fk ? byKey(fk) : null;
+    if (fk && !isFolder(folder)) return;
     if (!folder) { if (!data.folders.length) data.folders.push(fresh().folders[0]); folder = data.folders[0]; }
     const b = { k: uid(), t: defaultTitle(), type: w.type, id: w.id, lg: w.lg };
     folder.items.push(b);
@@ -149,24 +178,20 @@
     commit();
     rename(list.querySelector('[data-k="' + b.k + '"] .pmf-bm-title'), b.k, 't', true);
   }
-  function addFolder() {
+  // a new folder at the top level, or inside a folder (by key)
+  function addFolder(pk) {
     if (!data) return;
+    const parent = pk ? byKey(pk) : null;
+    if (pk && (!isFolder(parent) || depthOf(pk) >= MAX_DEPTH)) return;
     const f = { k: uid(), n: 'New folder', open: true, items: [] };
-    data.folders.push(f);
+    if (parent) { parent.items.push(f); parent.open = true; } else data.folders.push(f);
     commit();
     rename(list.querySelector('[data-k="' + f.k + '"] .pmf-bm-fname'), f.k, 'n', true);
-  }
-  // folder or bookmark by key, looked up in the current data (it can be replaced by a storage update mid-edit)
-  function byKey(k) {
-    for (const f of (data && data.folders) || []) {
-      if (f.k === k) return f;
-      for (const b of f.items) if (b.k === k) return b;
-    }
-    return null;
   }
   function rename(target, k, field, merge) {
     if (!target) return;
     editing = true;
+    hideTip();
     const input = el('input', 'pmf-bm-edit');
     input.value = target.textContent;
     target.replaceWith(input);
@@ -185,6 +210,7 @@
     const b = byKey(k);
     if (!row || !b) return;
     editing = true;
+    hideTip();
     const box = el('span', 'pmf-bm-mpbox');
     const input = el('input', 'pmf-bm-edit pmf-bm-mpedit');
     input.inputMode = 'decimal';
@@ -192,6 +218,7 @@
     let unit = b.mp ? (b.mu === 'ex' ? 'ex' : 'div') : lastUnit;
     const tog = el('button', 'pmf-bm-btn pmf-bm-unit');
     tog.type = 'button';
+    tip(tog, 'Divine orbs or exalted orbs');
     const show = () => { tog.textContent = ''; tog.dataset.u = unit; tog.append(icon(unit === 'ex' ? EX_IMG : DIV_IMG, unit)); };
     show();
     tog.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); }); // the box keeps the focus
@@ -233,10 +260,9 @@
     ['mousedown', 'click', 'dragstart'].forEach(t => input.addEventListener(t, ev => ev.stopPropagation()));
   }
   function remove(k) {
-    const at = data && locate(k);
+    const at = data && find(k);
     if (!at) return;
-    if (at.ii < 0) data.folders.splice(at.fi, 1);
-    else data.folders[at.fi].items.splice(at.ii, 1);
+    at.list.splice(at.i, 1);
     commit();
   }
   function exportData() {
@@ -252,39 +278,41 @@
     file.text().then(txt => {
       const d = clean(JSON.parse(txt));
       if (!d || !data) return;
-      for (const f of d.folders) if (!data.folders.some(x => x.k === f.k)) data.folders.push(f);
+      for (const f of d.folders) if (!find(f.k)) data.folders.push(f);
+      data = clean(data) || data; // new keys for any that clash inside
       commit();
     }).catch(() => { /* not a bookmarks file */ });
   }
 
   /* ---------- live search ---------- */
   const liveApi = () => window.__pmfLive;
-  const liveItems = f => f.items.filter(b => b.type === 'search');
+  const liveItems = f => bookmarksIn(f).filter(b => b.type === 'search');
   const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn, mu: b.mu });
-  // a folder's searches as one multi live search in this tab; again to stop it
-  function toggleLive(f) {
+  // a folder's searches (its subfolders' too) as one multi live search in this tab; again to stop it
+  function toggleLive(k) {
     const L = liveApi(), st = L && L.status();
     if (!L || (st && st.pending)) return;
-    if (st && st.key === f.k) { L.stop(); return; }
-    const items = liveItems(f);
+    if (st && st.key === k) { L.stop(); return; }
+    const f = byKey(k);
+    const items = isFolder(f) ? liveItems(f) : [];
     if (items.length) L.launch(items.map(plain), liveLg(items[0]), f.k);
   }
   // changes to the running folder (max price, added, removed) apply to its live search
   function syncLive() {
     const L = liveApi(), st = L && L.status();
     if (!st || st.pending || !data) return;
-    const f = data.folders.find(x => x.k === st.key);
-    L.sync(f ? liveItems(f).map(plain) : [], st.key);
+    const f = byKey(st.key);
+    L.sync(isFolder(f) ? liveItems(f).map(plain) : [], st.key);
   }
   // the page's search to store in a bookmark: as it is, but without the max price written in for live
   function update(k) {
     const c = where(), b0 = byKey(k), L = liveApi();
-    if (!c || !c.id || !b0) return;
+    if (!c || !c.id || !b0 || isFolder(b0)) return;
     const was = plain(b0);
     Promise.resolve(c.type === 'search' && b0.type === 'search' && b0.mp && L ? L.uncap(c.id, was, c.lg) : c.id).then(id => {
       const b = byKey(k);
-      if (!b || !ID_RE.test(String(id))) return;
+      if (!b || isFolder(b) || !ID_RE.test(String(id))) return;
       if (b.id !== String(id)) delete b.pc;
       b.id = String(id);
       b.type = c.type;
@@ -344,9 +372,29 @@
     img.addEventListener('error', () => img.replaceWith(document.createTextNode(' ' + alt)));
     return img;
   }
+  /* ---------- icons ---------- */
+  const NS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    chev: ['M9 5.5l6.5 6.5-6.5 6.5'], // folder open / closed (turned down when open)
+    upd: ['M19.2 14.6A7.6 7.6 0 1 1 17.4 6.6L21.3 10.3', 'M21.3 5.2v5.1h-5.1'], // take the page's search
+    cap: ['M5 4.5h14', 'M12 20.5V9', 'M7.5 13.5L12 9l4.5 4.5'], // max price: an arrow up to a bar
+    add: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M12 7.5v6M9 10.5h6'], // bookmark with a plus
+    sub: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z', 'M12 10.5v6M9 13.5h6'], // folder with a plus
+  };
+  function svgIcon(name) {
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'pmf-ico');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of ICONS[name]) {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', d);
+      svg.append(p);
+    }
+    return svg;
+  }
   // multi live search: a broadcast sign ((•)), its waves pulse while it runs
   function liveIcon() {
-    const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('class', 'pmf-bm-live-ico');
@@ -367,59 +415,174 @@
     const st = checks.get(b.k), pc = b.pc;
     const chip = button('', 'pmf-bm-pc', () => checkPrice(b.k));
     if (st) {
-      chip.textContent = st.run ? '\u2026' : st.msg;
+      chip.textContent = st.run ? '…' : st.msg;
       chip.classList.add(st.run ? 'pmf-run' : 'pmf-bad');
+      tip(chip, st.run ? 'Checking the price…' : st.msg === '!' ? 'Price check failed' : 'Too many searches, try again in ' + st.msg);
     } else if (!pc) {
       chip.classList.add('pmf-none');
       chip.append(icon(DIV_IMG, 'div'));
+      tip(chip, 'Price check: average of the 4 cheapest listings');
     } else {
-      if (!pc.n) chip.textContent = '\u2013';
+      if (!pc.n) chip.textContent = '–';
       else {
         const ex = pc.d < 1 && pc.e > 0;
         chip.textContent = short(ex ? pc.e : pc.d);
         chip.append(icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
       }
-      chip.title = pc.l.map(x => short(x[0]) + ' ' + (CUR[x[1]] || x[1])).concat(ago(pc.t)).join(' \u00b7 ');
+      const what = !pc.n ? 'No listings' : pc.n === 1 ? 'Only one listing' : 'Average of the ' + pc.n + ' cheapest listings';
+      const prices = pc.l.map(x => short(x[0]) + ' ' + (CUR[x[1]] || x[1])).join(' · ');
+      tip(chip, what + (prices ? '\n' + prices : '') + '\nChecked ' + ago(pc.t) + ' ago, click to check again');
     }
     return chip;
   }
 
-  /* ---------- drag and drop ---------- */
-  function locate(k) {
-    for (let fi = 0; fi < data.folders.length; fi++) {
-      const f = data.folders[fi];
-      if (f.k === k) return { fi, ii: -1 };
-      const ii = f.items.findIndex(b => b.k === k);
-      if (ii >= 0) return { fi, ii };
-    }
-    return null;
+  /* ---------- tooltips: what a button does, after resting on it for 0.4 s ---------- */
+  let tipBox = null, tipFor = null, tipTimer = 0;
+  const tip = (node, text) => { node.dataset.tip = text; return node; };
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tipTimer = 0;
+    tipFor = null;
+    if (tipBox) tipBox.style.display = 'none';
   }
-  function dropOn(targetK) {
-    if (!drag || drag === targetK) return;
-    const src = locate(drag), dst = targetK ? locate(targetK) : null;
-    if (!src) return;
-    if (src.ii < 0) { // folder: move before the target's folder, or to the end
-      if (dst && dst.fi === src.fi) return;
-      const target = dst ? data.folders[dst.fi] : null;
-      const [f] = data.folders.splice(src.fi, 1);
-      data.folders.splice(target ? data.folders.indexOf(target) : data.folders.length, 0, f);
-    } else if (dst) { // bookmark: before a bookmark, or at the end of a folder
-      const [b] = data.folders[src.fi].items.splice(src.ii, 1);
-      const items = data.folders[dst.fi].items;
-      let at = dst.ii < 0 ? items.length : dst.ii - (src.fi === dst.fi && src.ii < dst.ii ? 1 : 0);
-      items.splice(at, 0, b);
-      data.folders[dst.fi].open = true;
-    } else return;
+  function showTip() {
+    tipTimer = 0;
+    if (!tipFor || !tipFor.isConnected || drag || editing) return;
+    if (!tipBox) { tipBox = el('div', 'pmf-tip'); panel.appendChild(tipBox); }
+    tipBox.textContent = tipFor.dataset.tip;
+    tipBox.style.display = 'block';
+    const r = tipFor.getBoundingClientRect(), w = tipBox.offsetWidth, h = tipBox.offsetHeight;
+    let top = r.bottom + 6;
+    if (top + h > innerHeight - 4) top = r.top - h - 6;
+    tipBox.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.left + r.width / 2 - w / 2)) + 'px';
+    tipBox.style.top = Math.max(4, top) + 'px';
+  }
+  function onOver(ev) {
+    const t = ev.target.closest ? ev.target.closest('[data-tip]') : null;
+    if (t === tipFor) return;
+    hideTip();
+    if (!t || drag || editing) return;
+    tipFor = t;
+    tipTimer = setTimeout(showTip, 400);
+  }
+  function onOut(ev) {
+    if (tipFor && !(ev.relatedTarget && tipFor.contains(ev.relatedTarget))) hideTip();
+  }
+
+  /* ---------- moving rows (drag up or down) and deleting them (swipe right) ---------- */
+  // where the moved folder or bookmark lands if dropped on this row: 'before' it, 'into' a folder, or nowhere (null)
+  function dropMode(src, k, y, node) {
+    if (src === k || !data) return null;
+    const s = find(src), t = find(k);
+    if (!s || !t) return null;
+    const moving = s.node;
+    if (isFolder(moving) && contains(moving, k)) return null; // not into itself
+    let mode = 'before';
+    if (isFolder(t.node)) {
+      // the top of a folder's row puts it before that folder; bookmarks only go inside folders
+      const r = node.getBoundingClientRect();
+      mode = (isFolder(moving) || t.parent) && y < r.top + r.height * 0.4 ? 'before' : 'into';
+    }
+    if (isFolder(moving)) {
+      const into = mode === 'into' ? t.node : t.parent;
+      if (into && depthOf(into.k) + height(moving) > MAX_DEPTH) return null;
+    }
+    return mode;
+  }
+  // mode 'end': a folder to the end of the top level
+  function dropOn(src, k, mode) {
+    const s = data && mode && find(src);
+    if (!s || (mode === 'end' && !isFolder(s.node))) return;
+    const moving = s.node;
+    s.list.splice(s.i, 1);
+    const t = k ? find(k) : null;
+    if (mode === 'end') data.folders.push(moving);
+    else if (!t) { s.list.splice(s.i, 0, moving); return; }
+    else if (mode === 'into') { t.node.items.push(moving); t.node.open = true; }
+    else t.list.splice(t.i, 0, moving);
     commit();
   }
-  function draggable(node, k) {
-    node.draggable = true;
+  function rowEvents(node, k) {
     node.dataset.k = k;
-    node.addEventListener('dragstart', ev => { drag = k; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', k); ev.stopPropagation(); });
-    node.addEventListener('dragend', () => { drag = null; list && list.querySelectorAll('.pmf-over').forEach(n => n.classList.remove('pmf-over')); later(); });
-    node.addEventListener('dragover', ev => { if (!drag) return; ev.preventDefault(); ev.stopPropagation(); node.classList.add('pmf-over'); });
-    node.addEventListener('dragleave', () => node.classList.remove('pmf-over'));
-    node.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); node.classList.remove('pmf-over'); dropOn(k); });
+    node.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || editing || (ev.target.closest && ev.target.closest('input'))) return;
+      press = { x: ev.clientX, y: ev.clientY, node, k, mode: null };
+    });
+  }
+  function clearMarks() {
+    if (!list) return;
+    list.querySelectorAll('.pmf-over, .pmf-into').forEach(n => n.classList.remove('pmf-over', 'pmf-into'));
+    list.classList.remove('pmf-into-end');
+  }
+  function dragOver(p, ev) {
+    const r = list.getBoundingClientRect();
+    if (ev.clientY < r.top + 24) list.scrollTop -= 12;
+    else if (ev.clientY > r.bottom - 24) list.scrollTop += 12;
+    clearMarks();
+    p.target = null;
+    const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (!hit || !list.contains(hit)) return;
+    const node = hit.closest('.pmf-bm-item, .pmf-bm-fhead');
+    if (node && node.dataset.k) {
+      const mode = dropMode(p.k, node.dataset.k, ev.clientY, node);
+      if (mode) { p.target = { k: node.dataset.k, mode }; node.classList.add(mode === 'into' ? 'pmf-into' : 'pmf-over'); }
+    } else if (!node && isFolder(byKey(p.k))) {
+      p.target = { k: null, mode: 'end' };
+      list.classList.add('pmf-into-end');
+    }
+  }
+  function onMove(ev) {
+    const p = press;
+    if (!p) return;
+    if (!(ev.buttons & 1)) { endPress(p); press = null; later(); return; } // let go outside the window
+    const dx = ev.clientX - p.x, dy = ev.clientY - p.y;
+    if (!p.mode) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      p.mode = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'drag';
+      drag = p.k;
+      hideTip();
+      if (p.mode === 'swipe') { p.w = p.node.getBoundingClientRect().width; p.node.classList.add('pmf-swiping'); }
+      else { p.node.classList.add('pmf-dragging'); panel.classList.add('pmf-drag-on'); }
+    }
+    ev.preventDefault();
+    if (p.mode === 'swipe') {
+      const x = Math.max(0, dx);
+      p.go = x >= Math.min(140, p.w * 0.35);
+      p.node.style.setProperty('--sx', x + 'px');
+      p.node.classList.toggle('pmf-swipe-go', p.go);
+    } else dragOver(p, ev);
+  }
+  function endPress(p) {
+    p.node.classList.remove('pmf-dragging', 'pmf-swiping', 'pmf-swipe-go', 'pmf-swipe-back');
+    p.node.style.removeProperty('--sx');
+    if (panel) panel.classList.remove('pmf-drag-on');
+    clearMarks();
+    drag = null;
+  }
+  function onUp() {
+    const p = press;
+    press = null;
+    if (!p || !p.mode) return;
+    swallow = true; // the click that follows is not a click on the row
+    setTimeout(() => { swallow = false; }, 0);
+    if (p.mode === 'drag') {
+      const t = p.target;
+      endPress(p);
+      if (t) dropOn(p.k, t.k, t.mode);
+    } else if (p.go) {
+      endPress(p);
+      remove(p.k);
+    } else { // not far enough: slide back
+      drag = null;
+      p.node.classList.add('pmf-swipe-back');
+      p.node.style.setProperty('--sx', '0px');
+      setTimeout(() => endPress(p), 160);
+    }
+  }
+  function cancelPress() {
+    const p = press;
+    press = null;
+    if (p && p.mode) { endPress(p); later(); }
   }
 
   /* ---------- view ---------- */
@@ -429,94 +592,113 @@
     b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); fn(b); });
     return b;
   }
+  // a row button with an icon and a tooltip
+  function act(name, text, fn) {
+    const b = button('', 'pmf-a-' + name, fn);
+    b.append(svgIcon(name));
+    return tip(b, text);
+  }
   function buildPanel() {
     panel = el('div', 'pmf-bm');
     const head = el('div', 'pmf-bm-head');
-    saveBtn = button('Save search', 'pmf-bm-main', () => addCurrent(null));
-    undoBtn = button('Undo', '', undo);
-    head.append(saveBtn, button('New folder', '', addFolder), undoBtn);
+    saveBtn = tip(button('Save search', 'pmf-bm-main', () => addCurrent(null)), 'Save the search on the page to the first folder');
+    undoBtn = tip(button('Undo', '', undo), 'Undo the last change');
+    head.append(saveBtn, tip(button('New folder', '', () => addFolder(null)), 'New folder at the top level'), undoBtn);
     list = el('div', 'pmf-bm-list');
-    list.addEventListener('dragover', ev => { if (drag) ev.preventDefault(); });
-    list.addEventListener('drop', ev => { ev.preventDefault(); const s = drag && locate(drag); if (s && s.ii < 0) dropOn(null); });
+    list.addEventListener('scroll', hideTip);
     const foot = el('div', 'pmf-bm-foot');
     const file = el('input', 'pmf-bm-file');
     file.type = 'file';
     file.accept = '.json,application/json';
     file.hidden = true;
     file.addEventListener('change', () => { if (file.files[0]) importData(file.files[0]); file.value = ''; });
-    foot.append(button('Export', '', exportData), button('Import', '', () => file.click()), file);
+    foot.append(tip(button('Export', '', exportData), 'Save all bookmarks to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }
   function render() {
     if (!panel) return;
+    hideTip();
     const w = where();
     saveBtn.disabled = !(w && w.id && data);
     undoBtn.style.display = undoStack.length ? '' : 'none';
     if (!data) return;
     const scroll = list.scrollTop;
-    const live = liveApi() ? liveApi().status() : null;
+    const ctx = { w, live: liveApi() ? liveApi().status() : null };
     list.textContent = '';
-    for (const f of data.folders) {
-      const box = el('div', 'pmf-bm-folder');
-      const fh = el('div', 'pmf-bm-fhead');
-      draggable(fh, f.k);
-      const running = !!live && live.key === f.k;
-      const bolt = button('', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f));
-      bolt.append(liveIcon());
-      bolt.disabled = !running && !liveItems(f).length;
-      fh.append(el('span', 'pmf-bm-caret', f.open ? '▾' : '▸'), el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(f.items.length)), bolt);
-      const acts = el('span', 'pmf-bm-acts');
-      acts.append(
-        button('+', '', () => addCurrent(f)),
-        button('✕', 'pmf-bm-del', () => remove(f.k)));
-      acts.firstChild.disabled = saveBtn.disabled;
-      fh.append(acts);
-      fh.addEventListener('click', () => { f.open = !f.open; commit(); });
-      box.append(fh);
-      if (f.open) for (const b of f.items) {
-        const cur = isCurrent(b, w);
-        const row = el('div', 'pmf-bm-item' + (cur ? ' pmf-bm-cur' : ''));
-        draggable(row, b.k);
-        const ls = live && live.items[b.k];
-        if (ls) {
-          if (ls.c != null) row.setAttribute('data-pmf-c', String(ls.c));
-          if (ls.s !== 'on') row.classList.add(ls.s === 'off' ? 'pmf-lo' : 'pmf-lw');
-        }
-        const a = el('a', 'pmf-bm-title', b.t);
-        a.href = href(b);
-        a.draggable = false;
-        row.append(a);
-        if (b.type === 'search') row.append(priceChip(b));
-        if (b.type === 'search' && b.mp) {
-          // the number turns it on or off, the icon switches divines / exalts
-          const chip = el('span', 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''));
-          const unit = button('', 'pmf-bm-mpu', () => {
-            if (b.mu === 'ex') delete b.mu; else b.mu = 'ex';
-            lastUnit = b.mu === 'ex' ? 'ex' : 'div';
-            commit();
-          });
-          unit.append(b.mu === 'ex' ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
-          chip.append(button('\u2264' + b.mp, 'pmf-bm-mpv', () => { b.mpOn = !b.mpOn; commit(); }), unit);
-          row.append(chip);
-        }
-        const ra = el('span', 'pmf-bm-acts');
-        const upd = button('⟳', '', () => update(b.k));
-        upd.disabled = !(w && w.id) || cur;
-        ra.append(upd);
-        if (b.type === 'search') ra.append(button('\u2264', '', () => editPrice(row, b.k)));
-        ra.append(
-          button('✕', 'pmf-bm-del', () => remove(b.k)));
-        row.append(ra);
-        box.append(row);
-      }
-      list.append(box);
-    }
+    for (const f of data.folders) list.append(folderView(f, 0, ctx));
     list.scrollTop = scroll;
+  }
+  function folderView(f, depth, ctx) {
+    const box = el('div', 'pmf-bm-folder');
+    const fh = el('div', 'pmf-bm-fhead');
+    fh.style.setProperty('--d', String(depth));
+    rowEvents(fh, f.k);
+    const caret = tip(el('span', 'pmf-bm-caret' + (f.open ? ' pmf-open' : '')), f.open ? 'Collapse' : 'Expand');
+    caret.append(svgIcon('chev'));
+    const running = !!ctx.live && ctx.live.key === f.k;
+    const bolt = tip(button('', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f.k)),
+      running ? 'Stop the multi live search' : 'Live search everything in this folder, in this tab');
+    bolt.append(liveIcon());
+    bolt.disabled = !running && !liveItems(f).length;
+    fh.append(caret, el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(bookmarksIn(f).length)), bolt);
+    const acts = el('span', 'pmf-bm-acts');
+    const add = act('add', 'Save the search on the page here', () => addCurrent(f.k));
+    add.disabled = saveBtn.disabled;
+    const sub = act('sub', 'New folder inside', () => addFolder(f.k));
+    sub.disabled = depth + 2 > MAX_DEPTH;
+    acts.append(add, sub);
+    fh.append(acts);
+    fh.addEventListener('click', () => { const o = byKey(f.k); if (isFolder(o)) { o.open = !o.open; commit(); } });
+    box.append(fh);
+    if (f.open) for (const x of f.items) box.append(isFolder(x) ? folderView(x, depth + 1, ctx) : itemView(x, depth, ctx));
+    return box;
+  }
+  function itemView(b, depth, ctx) {
+    const { w, live } = ctx;
+    const cur = isCurrent(b, w);
+    const row = el('div', 'pmf-bm-item' + (cur ? ' pmf-bm-cur' : ''));
+    row.style.setProperty('--d', String(depth));
+    rowEvents(row, b.k);
+    const ls = live && live.items[b.k];
+    if (ls) {
+      if (ls.c != null) row.setAttribute('data-pmf-c', String(ls.c));
+      if (ls.s !== 'on') row.classList.add(ls.s === 'off' ? 'pmf-lo' : 'pmf-lw');
+    }
+    const a = el('a', 'pmf-bm-title', b.t);
+    a.href = href(b);
+    a.draggable = false;
+    row.append(a);
+    if (b.type === 'search') row.append(priceChip(b));
+    if (b.type === 'search' && b.mp) {
+      // the number turns it on or off, the icon switches divines / exalts
+      const chip = el('span', 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''));
+      const ex = b.mu === 'ex';
+      const unit = tip(button('', 'pmf-bm-mpu', () => {
+        const o = byKey(b.k);
+        if (!o) return;
+        if (o.mu === 'ex') delete o.mu; else o.mu = 'ex';
+        lastUnit = o.mu === 'ex' ? 'ex' : 'div';
+        commit();
+      }), ex ? 'In exalted orbs (Exalted Orb Equivalent), click for divines' : 'In divine orbs (Divine Orb listings), click for exalts');
+      unit.append(ex ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
+      const val = tip(button('≤' + b.mp, 'pmf-bm-mpv', () => { const o = byKey(b.k); if (o) { o.mpOn = !o.mpOn; commit(); } }),
+        b.mpOn ? 'Max price for live search is on, click to turn it off' : 'Max price for live search is off, click to turn it on');
+      chip.append(val, unit);
+      row.append(chip);
+    }
+    const ra = el('span', 'pmf-bm-acts');
+    const upd = act('upd', 'Update to the search on the page', () => update(b.k));
+    upd.disabled = !(w && w.id) || cur;
+    ra.append(upd);
+    if (b.type === 'search') ra.append(act('cap', 'Set a max price for live search', () => editPrice(row, b.k)));
+    row.append(ra);
+    return row;
   }
   function later() { if (dirty && !editing && !drag && !pressed) { dirty = false; render(); } }
   // F2 renames the bookmark or folder under the mouse, else the bookmark of the search on the page
   function onKey(ev) {
+    if (ev.key === 'Escape' && press && press.mode) { ev.preventDefault(); ev.stopPropagation(); cancelPress(); return; }
     if (ev.key !== 'F2' || ev.repeat || editing || !panel || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
     const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
     const n = panel.querySelector('.pmf-bm-item:hover, .pmf-bm-fhead:hover') || (typing ? null : panel.querySelector('.pmf-bm-cur'));
@@ -552,9 +734,14 @@
       if (muts.some(m => !(panel.contains(m.target)))) onChange();
     }).observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', onChange);
-    panel.addEventListener('mousedown', () => { pressed = true; }, true);
+    panel.addEventListener('mousedown', () => { pressed = true; hideTip(); }, true);
+    panel.addEventListener('click', ev => { if (swallow) { swallow = false; ev.preventDefault(); ev.stopPropagation(); } }, true);
+    panel.addEventListener('mouseover', onOver);
+    panel.addEventListener('mouseout', onOut);
+    document.addEventListener('mousemove', onMove, true);
+    document.addEventListener('mouseup', onUp, true);
     document.addEventListener('mouseup', () => setTimeout(() => { pressed = false; later(); }, 0), true);
-    window.addEventListener('blur', () => { pressed = false; later(); });
+    window.addEventListener('blur', () => { pressed = false; hideTip(); cancelPress(); later(); });
     // no mouseup comes after a drag
     document.addEventListener('dragstart', () => { pressed = false; }, true);
     document.addEventListener('dragend', () => setTimeout(() => { pressed = false; later(); }, 0), true);
