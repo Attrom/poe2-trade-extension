@@ -9,8 +9,8 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[KEY]) send(changes[KEY].newValue);
   });
-  // currency values for live.js, fetched from poe.ninja by the background script: the divine -> exalted rate
-  // (live search max prices), or with v each currency's value in divines (price checks)
+  // currency values for price checks (live.js), fetched from poe.ninja by the background script: the divine ->
+  // exalted rate, or with v each currency's value in divines
   document.addEventListener('pmf-rate-req', ev => {
     let d = null;
     try { d = JSON.parse(ev.detail); } catch (e) { return; }

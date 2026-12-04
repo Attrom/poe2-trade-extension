@@ -48,7 +48,8 @@
   const obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
   const leagueName = lg => { try { return decodeURIComponent(lg); } catch (e) { return lg; } };
   const isLivePath = p => !!state && p.startsWith('/trade2/search/poe2/' + state.lg + '/') && /\/live$/.test(p);
-  const sigOf = b => b.id + '|' + (b.mpOn && Number(b.mp) > 0 ? Number(b.mp) : 0);
+  const unitOf = b => (b && b.mu === 'ex' ? 'ex' : 'div'); // a max price's unit
+  const sigOf = b => b.id + '|' + (b.mpOn && Number(b.mp) > 0 ? Number(b.mp) + unitOf(b) : 0);
   function persist() { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage off */ } }
   function valid(s) {
     return obj(s) && typeof s.lg === 'string' && LG_RE.test(s.lg) && typeof s.t === 'number' &&
@@ -56,7 +57,7 @@
       s.list.every(e => obj(e) && typeof e.k === 'string' && typeof e.id === 'string' && ID_RE.test(e.id));
   }
 
-  /* ---------- currency values (poe.ninja, fetched by the background script) ---------- */
+  /* ---------- currency values for price checks (poe.ninja, fetched by the background script) ---------- */
   let rq = 0;
   const waiting = new Map();
   const rates = new Map(); // league -> { p, r, t }: divine -> exalted rate, r undefined while asking
@@ -151,45 +152,40 @@
   }
 
   /* ---------- max price ---------- */
-  // writes a max price (in divines) into the query's price filter: as Exalted Orb Equivalent when there is a rate,
-  // else (or when the search already asks for divines) divine listings only
-  function applyCap(q, mp, r) {
+  // writes a max price into the query's price filter: in exalts as Exalted Orb Equivalent (option null), in divines
+  // as Divine Orb (divine listings only). A min of the same kind below it is kept.
+  function applyCap(q, mp, ex) {
     if (!obj(q.filters)) q.filters = {};
     if (!obj(q.filters.trade_filters)) q.filters.trade_filters = {};
     const tf = q.filters.trade_filters;
     if (!obj(tf.filters)) tf.filters = {};
     if (tf.disabled) tf.disabled = false;
     const old = obj(tf.filters.price) ? tf.filters.price : {};
-    if (r && old.option !== 'divine') {
-      const max = Math.max(1, Math.round(mp * r));
-      tf.filters.price = { min: old.option == null && num(old.min) < max ? old.min : null, max, option: null };
-    } else {
-      tf.filters.price = { min: old.option === 'divine' && num(old.min) < mp ? old.min : null, max: mp, option: 'divine' };
-    }
+    const kind = ex ? old.option == null : old.option === 'divine';
+    tf.filters.price = { min: kind && num(old.min) < mp ? old.min : null, max: mp, option: ex ? null : 'divine' };
   }
-  async function capId(id, mp, r) {
+  async function capId(id, mp, u) {
     const q = await decodeId(id);
     if (!obj(q)) return id;
-    applyCap(q, mp, r);
-    noteCap(id, mp, q.filters.trade_filters.filters.price);
+    applyCap(q, mp, u === 'ex');
+    noteCap(id, mp, u, q.filters.trade_filters.filters.price);
     try { return await encodeQuery(q); } catch (e) { return id; }
   }
-  const memo = new Map(); // id|mp|rate -> Promise of the capped id
-  const lastLive = new Map(); // id|mp|league -> capped id, once known
+  const memo = new Map(); // id|mp|unit -> Promise of the capped id
+  const lastLive = new Map(); // id|mp|unit -> capped id, once known
   // the bookmark's search id, with its max price when that is on
   async function liveId(b, lg) {
     const mp = Number(b && b.mp);
     if (!b || !b.mpOn || !(mp > 0)) return b && b.id;
-    const r = await rate(leagueName(lg));
-    const key = b.id + '|' + mp + '|' + r;
+    const key = b.id + '|' + mp + '|' + unitOf(b);
     let p = memo.get(key);
     if (!p) {
-      p = capId(b.id, mp, r);
+      p = capId(b.id, mp, unitOf(b));
       memo.set(key, p);
       if (memo.size > 1000) memo.delete(memo.keys().next().value);
     }
     const id = await p;
-    lastLive.set(b.id + '|' + mp + '|' + lg, id);
+    lastLive.set(key, id);
     if (lastLive.size > 5000) lastLive.delete(lastLive.keys().next().value);
     return id;
   }
@@ -197,7 +193,7 @@
   function cachedLiveId(b, lg) {
     const mp = Number(b && b.mp);
     if (!b || !b.mpOn || !(mp > 0)) return b && b.id;
-    const id = lastLive.get(b.id + '|' + mp + '|' + lg);
+    const id = lastLive.get(b.id + '|' + mp + '|' + unitOf(b));
     if (id === undefined) liveId(b, lg).then(emitSoon, () => {});
     return id;
   }
@@ -221,7 +217,7 @@
     decodeId(id).then(q => { infos.set(id, obj(q) ? describe(q) : null); emitSoon(); });
     return undefined;
   }
-  // max prices this extension wrote for a bookmark search (any rate, any tab), so it can tell them from the user's
+  // max prices this extension wrote for a bookmark search (any tab), so it can tell them from the user's
   const CAPS = 'pmf.caps';
   function fnv(str) {
     let h = 0x811c9dc5;
@@ -230,8 +226,8 @@
   }
   const priceSig = p => JSON.stringify([p.min == null ? null : p.min, p.max == null ? null : p.max, p.option == null ? null : p.option]);
   function readCaps() { try { const c = JSON.parse(localStorage.getItem(CAPS)); return obj(c) ? c : {}; } catch (e) { return {}; } }
-  function noteCap(id, mp, price) {
-    const caps = readCaps(), k = fnv(id) + '|' + mp, v = priceSig(price);
+  function noteCap(id, mp, u, price) {
+    const caps = readCaps(), k = fnv(id) + '|' + mp + '|' + u, v = priceSig(price);
     const list = (Array.isArray(caps[k]) ? caps[k] : []).filter(x => x !== v);
     list.unshift(v);
     delete caps[k];
@@ -240,21 +236,14 @@
     for (let i = 0; i < keys.length - 300; i++) delete caps[keys[i]];
     try { localStorage.setItem(CAPS, JSON.stringify(caps)); } catch (e) { /* storage off */ }
   }
-  // is this price filter one the extension wrote for (id, mp)? oldPrice: the bookmark's own price filter
-  function isOurCap(id, mp, pr, oldPrice, r) {
+  // is this price filter one the extension wrote for (id, mp, unit)? oldPrice: the bookmark's own price filter
+  function isOurCap(id, mp, u, pr, oldPrice) {
     if (!obj(pr)) return false;
-    const v = priceSig(pr), list = readCaps()[fnv(id) + '|' + mp];
+    const v = priceSig(pr), list = readCaps()[fnv(id) + '|' + mp + '|' + u];
     if (Array.isArray(list) && list.includes(v)) return true;
-    if (r === undefined) return false;
     const c = { filters: { trade_filters: { filters: obj(oldPrice) ? { price: oldPrice } : {} } } };
-    applyCap(c, mp, r);
+    applyCap(c, mp, u === 'ex');
     return v === priceSig(c.filters.trade_filters.filters.price);
-  }
-  function rateNow(lg) {
-    const c = rates.get(leagueName(lg));
-    if (c && c.r !== undefined) return c.r;
-    if (!c) rate(leagueName(lg)).then(emitSoon);
-    return undefined;
   }
   // is the page's search this bookmark (or this bookmark with its max price)? Answers false until decoded.
   function same(b, pageId, lg) {
@@ -268,7 +257,7 @@
     const mp = Number(b.mp);
     // our cap switches the group on: a page with it off is another search, unless the bookmark has it off too
     if (!b.mpOn || !(mp > 0) || (p.off && !bi.off) || bi.rest !== p.rest) return false;
-    return isOurCap(b.id, mp, p.price, bi.price, rateNow(lg));
+    return isOurCap(b.id, mp, unitOf(b), p.price, bi.price);
   }
   // the page's search to store in a bookmark: without the max price this extension wrote into it
   async function uncap(pageId, b, lg) {
@@ -281,12 +270,12 @@
     const base = obj(orig) ? orig : {};
     const otf = obj(base.filters) && obj(base.filters.trade_filters) ? base.filters.trade_filters : {};
     const oldPrice = obj(otf.filters) && obj(otf.filters.price) ? otf.filters.price : null;
-    if (!isOurCap(b.id, mp, pr, oldPrice, await rate(leagueName(lg)))) return pageId; // a price the user set
+    if (!isOurCap(b.id, mp, unitOf(b), pr, oldPrice)) return pageId; // a price the user set
     if (oldPrice) tf.filters.price = oldPrice; else delete tf.filters.price;
     if (otf.disabled === true) tf.disabled = true;
     let out = b.id;
     if (canonical(q) !== canonical(base)) try { out = await encodeQuery(q); } catch (e) { return pageId; }
-    noteCap(out, mp, pr); // so the page still shows as the updated bookmark with its max price
+    noteCap(out, mp, unitOf(b), pr); // so the page still shows as the updated bookmark with its max price
     return out;
   }
 

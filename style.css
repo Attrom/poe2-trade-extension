@@ -165,3 +165,6 @@
 .pmf-bm-pc.pmf-none:hover .pmf-bm-div { opacity: .6; }
 .pmf-bm-btn.pmf-bm-pc.pmf-run { color: #777; }
 .pmf-bm-btn.pmf-bm-pc.pmf-bad { color: #d06262; }
+.pmf-bm-mpbox { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.pmf-bm-mpbox .pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; width: 56px; }
+.pmf-bm-btn.pmf-bm-unit { display: inline-flex; align-items: center; padding: 0 2px; background: none; }

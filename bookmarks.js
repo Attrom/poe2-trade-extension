@@ -8,14 +8,15 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn?, pc? }] }] }
-  // mp: max price in divines; pc: last price check, see cleanPc
+  // { v: 1, folders: [{ k, n, open, items: [{ k, t, type, id, lg, done, mp?, mpOn?, mu?, pc? }] }] }
+  // mp: max price for live search, in divines, or in exalts when mu is 'ex'; pc: last price check, see cleanPc
   let data = null;
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
   const EX_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png';
   const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
+  let lastUnit = 'div'; // unit of the last max price set, for the next new one
   const undoStack = []; // JSON snapshots taken before each change, newest last
   let base = null, baseSig = null; // snapshot of the data as last saved or loaded
   let store = null, labels = {};
@@ -31,7 +32,7 @@
         if (!b || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) continue;
         const it = { k: String(b.k || uid()), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg), done: !!b.done };
         const mp = price(b.mp);
-        if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; }
+        if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; if (b.mu === 'ex') it.mu = 'ex'; }
         const pc = it.type === 'search' && cleanPc(b.pc);
         if (pc) it.pc = pc;
         items.push(it);
@@ -178,23 +179,39 @@
       commit(merge);
     });
   }
-  // max price in divines: Enter sets it (and turns it on), an empty box removes it
+  // max price: the number and, on the button next to it, its unit (divines or exalts); Enter sets it and turns it
+  // on, an empty box removes it
   function editPrice(row, k) {
     const b = byKey(k);
     if (!row || !b) return;
     editing = true;
+    const box = el('span', 'pmf-bm-mpbox');
     const input = el('input', 'pmf-bm-edit pmf-bm-mpedit');
     input.inputMode = 'decimal';
     input.value = b.mp ? String(b.mp) : '';
+    let unit = b.mp ? (b.mu === 'ex' ? 'ex' : 'div') : lastUnit;
+    const tog = el('button', 'pmf-bm-btn pmf-bm-unit');
+    tog.type = 'button';
+    const show = () => { tog.textContent = ''; tog.dataset.u = unit; tog.append(icon(unit === 'ex' ? EX_IMG : DIV_IMG, unit)); };
+    show();
+    tog.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); }); // the box keeps the focus
+    tog.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); unit = unit === 'ex' ? 'div' : 'ex'; show(); input.focus(); });
+    box.append(input, tog);
     const chip = row.querySelector('.pmf-bm-mp'), live = row.querySelector('.pmf-bm-live');
-    if (chip) chip.replaceWith(input); else if (live) live.before(input); else row.querySelector('.pmf-bm-title').after(input);
+    if (chip) chip.replaceWith(box); else if (live) live.before(box); else row.querySelector('.pmf-bm-title').after(box);
     input.focus();
     input.select();
     wire(input, (ok, how) => {
       const o = ok && byKey(k);
       if (o) {
-        const v = input.value.trim(), mp = price(v);
-        if (!v) { delete o.mp; delete o.mpOn; } else if (mp && (mp !== o.mp || how === 'enter')) { o.mp = mp; o.mpOn = true; }
+        const v = input.value.trim(), mp = price(v), was = o.mu === 'ex' ? 'ex' : 'div';
+        if (!v) { delete o.mp; delete o.mpOn; delete o.mu; }
+        else if (mp && (mp !== o.mp || unit !== was || how === 'enter')) {
+          o.mp = mp;
+          o.mpOn = true;
+          if (unit === 'ex') o.mu = 'ex'; else delete o.mu;
+          lastUnit = unit;
+        }
       }
       commit();
     });
@@ -245,7 +262,7 @@
   const liveItems = f => f.items.filter(b => b.type === 'search' && !b.done);
   const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
   const livePath = (lg, id) => '/trade2/search/poe2/' + lg + '/' + id + '/live';
-  const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn });
+  const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn, mu: b.mu });
   // a folder's searches as one multi live search in this tab; again to stop it
   function toggleLive(f) {
     const L = liveApi(), st = L && L.status();
@@ -278,7 +295,7 @@
       b.id = String(id);
       b.type = c.type;
       b.lg = c.lg;
-      if (c.type !== 'search') { delete b.mp; delete b.mpOn; }
+      if (c.type !== 'search') { delete b.mp; delete b.mpOn; delete b.mu; }
       commit();
     });
   }
@@ -460,7 +477,7 @@
         if (b.type === 'search') row.append(priceChip(b));
         if (b.type === 'search' && b.mp) {
           const chip = button('\u2264' + b.mp, 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''), () => { b.mpOn = !b.mpOn; commit(); });
-          chip.append(icon(DIV_IMG, 'div'));
+          chip.append(b.mu === 'ex' ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
           row.append(chip);
         }
         if (b.type === 'search') {

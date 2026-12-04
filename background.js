@@ -1,7 +1,7 @@
-// Currency values from poe.ninja: the divine -> exalted rate for the max price of live searches, and what each
-// currency is worth in divines for price checks. The trade page can't fetch them itself (poe.ninja sends no CORS
-// headers), so bridge.js asks here. Values are kept 30 minutes per league, a failed lookup is not retried for
-// 5 minutes, and requests for the same league share one fetch.
+// Currency values from poe.ninja for price checks: what each currency is worth in divines, and the divine ->
+// exalted rate. The trade page can't fetch them itself (poe.ninja sends no CORS headers), so bridge.js asks here.
+// Values are kept 30 minutes per league, a failed lookup is not retried for 5 minutes, and requests for the same
+// league share one fetch.
 const TTL = 30 * 60 * 1000, FAIL_TTL = 5 * 60 * 1000;
 const inflight = new Map();
 
