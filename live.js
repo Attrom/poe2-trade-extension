@@ -48,7 +48,10 @@
   const obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
   const leagueName = lg => { try { return decodeURIComponent(lg); } catch (e) { return lg; } };
   const isLivePath = p => !!state && p.startsWith('/trade2/search/poe2/' + state.lg + '/') && /\/live$/.test(p);
-  const unitOf = b => (b && b.mu === 'ex' ? 'ex' : 'div'); // a max price's unit
+  // a max price's unit -> the site's price option (Buyout Price currency): in exalts as Exalted Orb Equivalent, in
+  // exalts but only listings in exalts or divines, in chaos (chaos listings only), in divines (divine listings only)
+  const UNITS = { ex: null, exdiv: 'exalted_divine', chaos: 'chaos', div: 'divine' };
+  const unitOf = b => (b && (b.mu === 'ex' || b.mu === 'exdiv' || b.mu === 'chaos') ? b.mu : 'div');
   const sigOf = b => b.id + '|' + (b.mpOn && Number(b.mp) > 0 ? Number(b.mp) + unitOf(b) : 0);
   function persist() { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage off */ } }
   function valid(s) {
@@ -152,22 +155,23 @@
   }
 
   /* ---------- max price ---------- */
-  // writes a max price into the query's price filter: in exalts as Exalted Orb Equivalent (option null), in divines
-  // as Divine Orb (divine listings only). A min of the same kind below it is kept.
-  function applyCap(q, mp, ex) {
+  // writes a max price into the query's price filter, with the price option of its unit (see UNITS). A min of the
+  // same option below it is kept.
+  function applyCap(q, mp, u) {
     if (!obj(q.filters)) q.filters = {};
     if (!obj(q.filters.trade_filters)) q.filters.trade_filters = {};
     const tf = q.filters.trade_filters;
     if (!obj(tf.filters)) tf.filters = {};
     if (tf.disabled) tf.disabled = false;
     const old = obj(tf.filters.price) ? tf.filters.price : {};
-    const kind = ex ? old.option == null : old.option === 'divine';
-    tf.filters.price = { min: kind && num(old.min) < mp ? old.min : null, max: mp, option: ex ? null : 'divine' };
+    const opt = Object.prototype.hasOwnProperty.call(UNITS, u) ? UNITS[u] : 'divine';
+    const kind = (old.option == null ? null : old.option) === opt;
+    tf.filters.price = { min: kind && num(old.min) < mp ? old.min : null, max: mp, option: opt };
   }
   async function capId(id, mp, u) {
     const q = await decodeId(id);
     if (!obj(q)) return id;
-    applyCap(q, mp, u === 'ex');
+    applyCap(q, mp, u);
     noteCap(id, mp, u, q.filters.trade_filters.filters.price);
     try { return await encodeQuery(q); } catch (e) { return id; }
   }
@@ -242,7 +246,7 @@
     const v = priceSig(pr), list = readCaps()[fnv(id) + '|' + mp + '|' + u];
     if (Array.isArray(list) && list.includes(v)) return true;
     const c = { filters: { trade_filters: { filters: obj(oldPrice) ? { price: oldPrice } : {} } } };
-    applyCap(c, mp, u === 'ex');
+    applyCap(c, mp, u);
     return v === priceSig(c.filters.trade_filters.filters.price);
   }
   // is the page's search this bookmark (or this bookmark with its max price)? Answers false until decoded.

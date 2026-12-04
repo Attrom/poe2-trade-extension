@@ -10,16 +10,24 @@
 
   // { v: 2, folders: [folder] }, folder = { k, n, open, items: [bookmark or folder] },
   // bookmark = { k, t, type, id, lg, mp?, mpOn?, mu?, pc? }
-  // mp: max price for live search, in divines, or in exalts when mu is 'ex'; pc: last price check, see cleanPc
+  // mp: max price for live searches only (none = 0), in the currency mu (see UNITS; none = divines); mpOn: always true with
+  // mp, for older versions (they could switch a max price off: such a one loads as 0); pc: last price check, see cleanPc
   let data = null;
   const MAX_DEPTH = 8; // folder levels, the top one included
   const DIV_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png';
   const EX_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png';
+  const CHAOS_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png';
+  // max price currencies, in the order a click steps through them (right click goes back); live.js maps each to
+  // the site's Buyout Price option. 'div' is stored as no mu.
+  const UNITS = ['ex', 'exdiv', 'chaos', 'div'];
+  const UNIT_NAME = { ex: 'Exalted Orb Equivalent', exdiv: 'Exalted or Divine Orbs (price in exalts)', chaos: 'Chaos Orb', div: 'Divine Orb' };
+  const unitOf = b => (b && UNITS.includes(b.mu) ? b.mu : 'div');
+  const stepUnit = (u, back) => UNITS[(UNITS.indexOf(u) + (back ? UNITS.length - 1 : 1)) % UNITS.length];
+  const setUnit = (o, u) => { if (u === 'div') delete o.mu; else o.mu = u; };
   const checks = new Map(); // bookmark key -> { run: true } while its price check runs, { msg } for a moment after it fails
   let panel = null, list = null, saveBtn = null, undoBtn = null, editing = false, drag = null, lastPath = '';
   let pressed = false, dirty = false; // a live update waits while a button is pressed or something is dragged
   let press = null, swallow = false; // mouse down on a row, to move it (drag up/down) or delete it (swipe right)
-  let lastUnit = 'div'; // unit of the last max price set, for the next new one
   const undoStack = []; // JSON snapshots taken before each change, newest last
   let base = null, baseSig = null; // snapshot of the data as last saved or loaded
   let store = null, labels = {};
@@ -34,7 +42,10 @@
       if (!b || typeof b !== 'object' || !ID_RE.test(String(b.id)) || !LG_RE.test(String(b.lg))) return null;
       const it = { k: key(b.k), t: String(b.t || 'Search'), type: b.type === 'exchange' ? 'exchange' : 'search', id: String(b.id), lg: String(b.lg) };
       const mp = price(b.mp);
-      if (mp) { it.mp = mp; it.mpOn = !!b.mpOn; if (b.mu === 'ex') it.mu = 'ex'; }
+      if (it.type === 'search') {
+        if (mp && b.mpOn !== false) { it.mp = mp; it.mpOn = true; }
+        if (UNITS.includes(b.mu) && b.mu !== 'div') it.mu = b.mu;
+      }
       const pc = it.type === 'search' && cleanPc(b.pc);
       if (pc) it.pc = pc;
       return it;
@@ -204,8 +215,7 @@
       commit(merge);
     });
   }
-  // max price: the number and, on the button next to it, its unit (divines or exalts); Enter sets it and turns it
-  // on, an empty box removes it
+  // max price: the number and, on the button next to it, its unit (divines or exalts); 0 or an empty box = none
   function editPrice(row, k) {
     const b = byKey(k);
     if (!row || !b) return;
@@ -214,31 +224,28 @@
     const box = el('span', 'pmf-bm-mpbox');
     const input = el('input', 'pmf-bm-edit pmf-bm-mpedit');
     input.inputMode = 'decimal';
-    input.value = b.mp ? String(b.mp) : '';
-    let unit = b.mp ? (b.mu === 'ex' ? 'ex' : 'div') : lastUnit;
+    input.value = b.mp ? String(b.mp) : '0';
+    let unit = unitOf(b);
     const tog = el('button', 'pmf-bm-btn pmf-bm-unit');
     tog.type = 'button';
-    tip(tog, 'Divine orbs or exalted orbs');
-    const show = () => { tog.textContent = ''; tog.dataset.u = unit; tog.append(icon(unit === 'ex' ? EX_IMG : DIV_IMG, unit)); };
+    const show = () => { tog.textContent = ''; tog.dataset.u = unit; tog.append(unitIcon(unit)); tip(tog, unitTip(unit)); };
     show();
+    const step = back => ev => { ev.preventDefault(); ev.stopPropagation(); unit = stepUnit(unit, back); show(); input.focus(); };
     tog.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); }); // the box keeps the focus
-    tog.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); unit = unit === 'ex' ? 'div' : 'ex'; show(); input.focus(); });
+    tog.addEventListener('click', step(false));
+    tog.addEventListener('contextmenu', step(true));
     box.append(input, tog);
     const chip = row.querySelector('.pmf-bm-mp');
     if (chip) chip.replaceWith(box); else (row.querySelector('.pmf-bm-pc') || row.querySelector('.pmf-bm-title')).after(box);
     input.focus();
     input.select();
-    wire(input, (ok, how) => {
+    wire(input, ok => {
       const o = ok && byKey(k);
       if (o) {
-        const v = input.value.trim(), mp = price(v), was = o.mu === 'ex' ? 'ex' : 'div';
-        if (!v) { delete o.mp; delete o.mpOn; delete o.mu; }
-        else if (mp && (mp !== o.mp || unit !== was || how === 'enter')) {
-          o.mp = mp;
-          o.mpOn = true;
-          if (unit === 'ex') o.mu = 'ex'; else delete o.mu;
-          lastUnit = unit;
-        }
+        const v = input.value.trim(), mp = price(v);
+        if (!v || Number(v.replace(',', '.')) === 0) { delete o.mp; delete o.mpOn; }
+        else if (mp) { o.mp = mp; o.mpOn = true; } // not a number: unchanged
+        setUnit(o, unit);
       }
       commit();
     });
@@ -265,14 +272,79 @@
     at.list.splice(at.i, 1);
     commit();
   }
-  function exportData() {
+  function exportData(d) {
     const a = el('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
     a.download = 'poe2-trade-bookmarks.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  // Export first shows the folders to tick; a ticked folder takes its bookmarks and ticked subfolders along, a
+  // ticked subfolder of an unticked folder goes into the file as a folder of its own
+  let pick = null; // the folder picker while it is open
+  function openExport() {
+    if (!data || pick || editing) return;
+    hideTip();
+    const sel = new Set(), cbs = new Map();
+    const rows = el('div', 'pmf-pick-list');
+    const row = (text, depth, count) => {
+      const l = el('label', 'pmf-pick-row');
+      l.style.setProperty('--d', String(depth));
+      const cb = el('input');
+      cb.type = 'checkbox';
+      l.append(cb, el('span', 'pmf-pick-name', text));
+      if (count != null) l.append(el('span', 'pmf-bm-count', String(count)));
+      rows.append(l);
+      return cb;
+    };
+    const setTree = (f, on) => { if (on) sel.add(f.k); else sel.delete(f.k); for (const x of f.items) if (isFolder(x)) setTree(x, on); };
+    const allCb = row('All', 0, null);
+    allCb.parentNode.classList.add('pmf-pick-all');
+    const add = (f, depth) => {
+      const cb = row(f.n, depth, bookmarksIn(f).length);
+      cb.dataset.k = f.k;
+      cbs.set(f.k, cb);
+      cb.addEventListener('change', () => { setTree(f, cb.checked); sync(); });
+      for (const x of f.items) if (isFolder(x)) add(x, depth + 1);
+    };
+    for (const f of data.folders) add(f, 0);
+    const go = tip(button('Export', 'pmf-bm-main', () => { exportData(picked(sel)); closeExport(); }), 'Save the ticked folders to a file');
+    const sync = () => {
+      for (const [k, cb] of cbs) cb.checked = sel.has(k);
+      allCb.checked = cbs.size > 0 && sel.size === cbs.size;
+      go.disabled = !sel.size;
+    };
+    allCb.addEventListener('change', () => { for (const f of data.folders) setTree(f, allCb.checked); sync(); });
+    const foot = el('div', 'pmf-bm-foot');
+    foot.append(go, tip(button('Cancel', '', closeExport), 'Back to the bookmarks'));
+    const box = el('div', 'pmf-bm-pick');
+    box.append(rows, foot);
+    panel.append(box);
+    panel.classList.add('pmf-picking');
+    pick = { box };
+    sync();
+  }
+  function closeExport() {
+    if (!pick) return;
+    pick.box.remove();
+    pick = null;
+    panel.classList.remove('pmf-picking');
+    hideTip();
+  }
+  function picked(sel) {
+    const build = f => ({ k: f.k, n: f.n, open: f.open, items: f.items.filter(x => !isFolder(x) || sel.has(x.k)).map(x => (isFolder(x) ? build(x) : x)) });
+    const folders = [];
+    const walk = (items, inPicked) => {
+      for (const x of items) {
+        if (!isFolder(x)) continue;
+        if (sel.has(x.k) && !inPicked) folders.push(build(x));
+        walk(x.items, sel.has(x.k));
+      }
+    };
+    walk(data.folders, false);
+    return { v: 2, folders };
   }
   function importData(file) {
     file.text().then(txt => {
@@ -288,7 +360,8 @@
   const liveApi = () => window.__pmfLive;
   const liveItems = f => bookmarksIn(f).filter(b => b.type === 'search');
   const liveLg = b => { const w = where(); return (w && w.lg) || b.lg; };
-  const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mpOn, mu: b.mu });
+  // live searches use the max price whenever it is above 0
+  const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mp > 0, mu: b.mu });
   // a folder's searches (its subfolders' too) as one multi live search in this tab; again to stop it
   function toggleLive(k) {
     const L = liveApi(), st = L && L.status();
@@ -372,12 +445,21 @@
     img.addEventListener('error', () => img.replaceWith(document.createTextNode(' ' + alt)));
     return img;
   }
+  // a currency's icon: Exalted Orb Equivalent = exalt with ≈, Exalted or Divine = exalt and divine together
+  function unitIcon(u) {
+    const box = el('span', 'pmf-cur pmf-cur-' + u);
+    if (u === 'ex') box.append(icon(EX_IMG, 'ex'), el('span', 'pmf-cur-eq', '\u2248'));
+    else if (u === 'exdiv') box.append(icon(EX_IMG, 'ex'), icon(DIV_IMG, 'div'));
+    else if (u === 'chaos') box.append(icon(CHAOS_IMG, 'chaos'));
+    else box.append(icon(DIV_IMG, 'div'));
+    return box;
+  }
+  const unitTip = u => UNIT_NAME[u] + '\nClick for the next currency, right click for the previous';
   /* ---------- icons ---------- */
   const NS = 'http://www.w3.org/2000/svg';
   const ICONS = {
     chev: ['M9 5.5l6.5 6.5-6.5 6.5'], // folder open / closed (turned down when open)
     upd: ['M19.2 14.6A7.6 7.6 0 1 1 17.4 6.6L21.3 10.3', 'M21.3 5.2v5.1h-5.1'], // take the page's search
-    cap: ['M5 4.5h14', 'M12 20.5V9', 'M7.5 13.5L12 9l4.5 4.5'], // max price: an arrow up to a bar
     add: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M12 7.5v6M9 10.5h6'], // bookmark with a plus
     sub: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z', 'M12 10.5v6M9 13.5h6'], // folder with a plus
   };
@@ -614,18 +696,22 @@
     file.accept = '.json,application/json';
     file.hidden = true;
     file.addEventListener('change', () => { if (file.files[0]) importData(file.files[0]); file.value = ''; });
-    const noTips = el('label', 'pmf-bm-toggle');
-    const cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = tipsOff;
-    cb.addEventListener('change', () => {
-      tipsOff = cb.checked;
+    // tooltips on / off
+    const sw = el('button', 'pmf-bm-switch');
+    sw.type = 'button';
+    sw.setAttribute('role', 'switch');
+    sw.append(el('span', 'pmf-sw-label', 'Tooltips'), el('span', 'pmf-sw'));
+    const showSw = () => { sw.classList.toggle('pmf-on', !tipsOff); sw.setAttribute('aria-checked', String(!tipsOff)); };
+    showSw();
+    tip(sw, 'Show what a button does when the mouse rests on it');
+    sw.addEventListener('click', () => {
+      tipsOff = !tipsOff;
       try { localStorage.setItem(TIPS_OFF, tipsOff ? '1' : '0'); } catch (e) { /* this page only */ }
+      showSw();
       hideTip();
     });
-    window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; cb.checked = tipsOff; hideTip(); } });
-    noTips.append(cb, document.createTextNode('Disable tooltips'));
-    foot.append(tip(button('Export', '', exportData), 'Save all bookmarks to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, noTips);
+    window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; showSw(); hideTip(); } });
+    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, sw);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }
@@ -683,20 +769,17 @@
     a.draggable = false;
     row.append(a);
     if (b.type === 'search') row.append(priceChip(b));
-    if (b.type === 'search' && b.mp) {
-      // the number turns it on or off, the icon switches divines / exalts
-      const chip = el('span', 'pmf-bm-mp' + (b.mpOn ? ' pmf-on' : ''));
-      const ex = b.mu === 'ex';
-      const unit = tip(button('', 'pmf-bm-mpu', () => {
-        const o = byKey(b.k);
-        if (!o) return;
-        if (o.mu === 'ex') delete o.mu; else o.mu = 'ex';
-        lastUnit = o.mu === 'ex' ? 'ex' : 'div';
-        commit();
-      }), ex ? 'In exalted orbs (Exalted Orb Equivalent), click for divines' : 'In divine orbs (Divine Orb listings), click for exalts');
-      unit.append(ex ? icon(EX_IMG, 'ex') : icon(DIV_IMG, 'div'));
-      const val = tip(button('≤' + b.mp, 'pmf-bm-mpv', () => { const o = byKey(b.k); if (o) { o.mpOn = !o.mpOn; commit(); } }),
-        b.mpOn ? 'Max price for live search is on, click to turn it off' : 'Max price for live search is off, click to turn it on');
+    if (b.type === 'search') {
+      // max price for live search: click the number to edit it, the icon to switch divines / exalts
+      const on = b.mp > 0, u = unitOf(b);
+      const chip = el('span', 'pmf-bm-mp' + (on ? ' pmf-on' : ''));
+      const val = tip(button('\u2264' + (on ? b.mp : 0), 'pmf-bm-mpv', () => editPrice(row, b.k)),
+        on ? 'Max price for live search, click to change' : 'No max price for live search, click to set one');
+      const turn = back => { const o = byKey(b.k); if (o) { setUnit(o, stepUnit(unitOf(o), back)); commit(); } };
+      const unit = tip(button('', 'pmf-bm-mpu', () => turn(false)), unitTip(u));
+      unit.dataset.u = u;
+      unit.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); turn(true); });
+      unit.append(unitIcon(u));
       chip.append(val, unit);
       row.append(chip);
     }
@@ -704,7 +787,6 @@
     const upd = act('upd', 'Update to the search on the page', () => update(b.k));
     upd.disabled = !(w && w.id) || cur;
     ra.append(upd);
-    if (b.type === 'search') ra.append(act('cap', 'Set a max price for live search', () => editPrice(row, b.k)));
     row.append(ra);
     return row;
   }
@@ -712,6 +794,7 @@
   // F2 renames the bookmark or folder under the mouse, else the bookmark of the search on the page
   function onKey(ev) {
     if (ev.key === 'Escape' && press && press.mode) { ev.preventDefault(); ev.stopPropagation(); cancelPress(); return; }
+    if (pick) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeExport(); } return; }
     if (ev.key !== 'F2' || ev.repeat || editing || !panel || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
     const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
     const n = panel.querySelector('.pmf-bm-item:hover, .pmf-bm-fhead:hover') || (typing ? null : panel.querySelector('.pmf-bm-cur'));

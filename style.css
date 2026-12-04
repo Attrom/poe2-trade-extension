@@ -82,11 +82,21 @@
 .pmf-bm-head, .pmf-bm-foot { display: flex; gap: 4px; padding: 6px; }
 .pmf-bm-head { border-bottom: 1px solid #2a2a2a; }
 .pmf-bm-foot { border-top: 1px solid #2a2a2a; }
-.pmf-bm-toggle { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 15px; color: #a38d6d; cursor: pointer; user-select: none; }
-.pmf-bm-toggle input { appearance: none; margin: 0; width: 15px; height: 15px; background: #1e1e1e; border: 1px solid #4a4a4a; cursor: pointer; }
-.pmf-bm-toggle:hover input { border-color: #6b5a3e; }
-.pmf-bm-toggle input:checked { border-color: #6b5a3e; background: #1e1e1e center / 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e2c48a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
-.pmf-bm-toggle:hover { color: #e2c48a; }
+.pmf-bm-switch { display: flex; align-items: center; gap: 7px; margin-left: auto; padding: 0 2px; font: inherit; font-size: 15px; color: #777; background: none; border: 0; cursor: pointer; }
+.pmf-bm-switch.pmf-on { color: #a38d6d; }
+.pmf-sw { position: relative; width: 30px; height: 16px; border-radius: 8px; background: #2a2a2a; border: 1px solid #4a4a4a; box-sizing: border-box; transition: background .12s, border-color .12s; }
+.pmf-sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: #777; transition: left .12s, background .12s; }
+.pmf-bm-switch.pmf-on .pmf-sw { background: #4a3d28; border-color: #8a7656; }
+.pmf-bm-switch.pmf-on .pmf-sw::after { left: 16px; background: #e2c48a; }
+.pmf-bm input[type="checkbox"] { appearance: none; flex: none; margin: 0; width: 15px; height: 15px; background: #1e1e1e; border: 1px solid #4a4a4a; cursor: pointer; }
+.pmf-bm input[type="checkbox"]:checked { border-color: #6b5a3e; background: #1e1e1e center / 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e2c48a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+/* export: tick the folders to save */
+.pmf-bm.pmf-picking > .pmf-bm-head, .pmf-bm.pmf-picking > .pmf-bm-list, .pmf-bm.pmf-picking > .pmf-bm-foot { display: none; }
+.pmf-bm-pick { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pmf-pick-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+.pmf-pick-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px calc(10px + var(--d, 0) * 22px); color: #a38d6d; cursor: pointer; user-select: none; }
+.pmf-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmf-pick-all { padding-bottom: 7px; margin-bottom: 3px; border-bottom: 1px solid #2a2a2a; }
 .pmf-bm-btn {
   font: inherit;
   font-size: 15px;
@@ -178,10 +188,14 @@
 .pmf-bm-btn.pmf-bm-bolt.pmf-on { opacity: 1; color: #e2c48a; }
 .pmf-bm-btn.pmf-bm-bolt:disabled { opacity: .25; }
 .pmf-bm-mp { display: inline-flex; align-items: center; white-space: nowrap; }
-.pmf-bm-mp .pmf-bm-btn { display: inline-flex; align-items: center; padding: 0 1px; font-size: 13px; color: #555; background: none; border-color: transparent; }
+.pmf-bm-mp .pmf-bm-btn { display: inline-flex; align-items: center; padding: 0 1px; font-size: 13px; color: #6a6a6a; background: none; border-color: transparent; }
 .pmf-bm-mp.pmf-on .pmf-bm-btn { color: #e2c48a; }
 .pmf-bm-div { width: 18px; height: 18px; }
-.pmf-bm-mp:not(.pmf-on) .pmf-bm-div { opacity: .35; filter: grayscale(1); }
+.pmf-cur { position: relative; display: inline-flex; align-items: center; }
+.pmf-cur-exdiv .pmf-bm-div + .pmf-bm-div { margin-left: -7px; }
+.pmf-cur-eq { position: absolute; right: -3px; bottom: -4px; font: bold 12px/1 sans-serif; color: #e2c48a; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
+.pmf-bm-mp:not(.pmf-on) .pmf-cur-eq { opacity: .6; }
+.pmf-bm-mp:not(.pmf-on) .pmf-bm-div { opacity: .5; }
 .pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; }
 .pmf-bm-btn.pmf-bm-pc { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; font-size: 13px; color: #b5b5b5; background: none; border-color: transparent; white-space: nowrap; }
 .pmf-bm-btn.pmf-bm-pc:hover { color: #fff; border-color: transparent; }
