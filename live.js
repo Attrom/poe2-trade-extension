@@ -49,9 +49,9 @@
   const leagueName = lg => { try { return decodeURIComponent(lg); } catch (e) { return lg; } };
   const isLivePath = p => !!state && p.startsWith('/trade2/search/poe2/' + state.lg + '/') && /\/live$/.test(p);
   // a max price's unit -> the site's price option (Buyout Price currency): in exalts as Exalted Orb Equivalent, in
-  // exalts but only listings in exalts or divines, in chaos (chaos listings only), in divines (divine listings only)
-  const UNITS = { ex: null, exdiv: 'exalted_divine', chaos: 'chaos', div: 'divine' };
-  const unitOf = b => (b && (b.mu === 'ex' || b.mu === 'exdiv' || b.mu === 'chaos') ? b.mu : 'div');
+  // exalts but only listings in exalts or divines, and in chaos, divines or mirrors (listings in that currency only)
+  const UNITS = { ex: null, exdiv: 'exalted_divine', chaos: 'chaos', div: 'divine', mirror: 'mirror' };
+  const unitOf = b => (b && b.mu !== 'div' && Object.prototype.hasOwnProperty.call(UNITS, b.mu) ? b.mu : 'div');
   const sigOf = b => b.id + '|' + (b.mpOn && Number(b.mp) > 0 ? Number(b.mp) + unitOf(b) : 0);
   function persist() { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage off */ } }
   function valid(s) {
@@ -619,18 +619,25 @@
     } catch (e) { return { err: 1 }; }
     const mv = await vals, xr = await ex;
     const m = mv || (xr > 0 ? { divine: 1, exalted: 1 / xr } : { divine: 1 });
-    const got = [];
+    const got = [], priced = []; // priced: every listing with a price, in the site's order (cheapest first)
     let skipped = 0;
     for (const x of items) {
       const p = obj(x) && obj(x.listing) && obj(x.listing.price) ? x.listing.price : null;
       const a = p ? Number(p.amount) : 0, c = p && typeof p.currency === 'string' ? p.currency : '';
       if (!(a > 0 && isFinite(a)) || !c) continue;
+      priced.push({ a, c });
       if (m[c] > 0) got.push({ a, c, d: a * m[c] }); else skipped++;
     }
-    // a rare currency with no value is left out; without poe.ninja's values the average would be wrong
-    if (skipped && (!mv || !got.length)) return { err: 1 };
     const pic = items.find(x => obj(x) && obj(x.item) && typeof x.item.icon === 'string');
     const ic = pic ? pic.item.icon : null; // a picture of the item, for the bookmark
+    if (skipped && (!mv || !got.length)) {
+      // a currency with no value (poe.ninja has none for mirrors): when the cheapest listings are all in that one
+      // currency, their average is given in it (a, c); else the average would be wrong
+      const top = priced.slice(0, 4);
+      if (!top.every(x => x.c === top[0].c)) return { err: 1 };
+      const a = top.reduce((s, x) => s + x.a, 0) / top.length;
+      return { d: null, e: null, n: top.length, l: top.map(x => [x.a, x.c]), a, c: top[0].c, ic };
+    }
     if (!got.length) return Object.assign(none(), { ic });
     got.sort((x, y) => x.d - y.d);
     const top = got.slice(0, 4);
@@ -638,8 +645,8 @@
     const e = m.exalted > 0 ? d / m.exalted : null; // same values, so exalt listings stay exact
     return { d, e, n: top.length, l: top.map(x => [x.a, x.c]), ic };
   }
-  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]], ic: item picture }, or
-  // { wait: ms }, or { err }
+  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]], ic: item picture, and when
+  // they can't be valued but share a currency: d null, a: average in it, c: that currency }, or { wait: ms }, or { err }
   let pcChain = Promise.resolve();
   function price(id, lg) {
     const p = pcChain.then(() => check(String(id || ''), String(lg || '')));

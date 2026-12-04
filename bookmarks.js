@@ -20,8 +20,9 @@
   const CHAOS_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png';
   // max price currencies, in the order a click steps through them (right click goes back); live.js maps each to
   // the site's Buyout Price option. 'div' is stored as no mu.
-  const UNITS = ['ex', 'exdiv', 'chaos', 'div'];
-  const UNIT_NAME = { ex: 'Exalted Orb Equivalent', exdiv: 'Exalted or Divine Orbs (price in exalts)', chaos: 'Chaos Orb', div: 'Divine Orb' };
+  const MIRROR_IMG = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lEdXBsaWNhdGUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/26bc31680e/CurrencyDuplicate.png';
+  const UNITS = ['ex', 'exdiv', 'chaos', 'div', 'mirror'];
+  const UNIT_NAME = { ex: 'Exalted Orb Equivalent', exdiv: 'Exalted or Divine Orbs (price in exalts)', chaos: 'Chaos Orb', div: 'Divine Orb', mirror: 'Mirror of Kalandra' };
   const unitOf = b => (b && UNITS.includes(b.mu) ? b.mu : 'div');
   const stepUnit = (u, back) => UNITS[(UNITS.indexOf(u) + (back ? UNITS.length - 1 : 1)) % UNITS.length];
   const setUnit = (o, u) => { if (u === 'div') delete o.mu; else o.mu = u; };
@@ -73,17 +74,22 @@
     return n > 0 && n <= 1e6 ? n : 0;
   }
   // price check: average of the cheapest listings in divines (d) and exalts (e), how many (n, 0 = none listed),
-  // when (t), and those listings' prices (l: [[amount, currency]])
+  // when (t), and those listings' prices (l: [[amount, currency]]); listings all in a currency with no known value
+  // (mirrors): d null, the average a in that currency c
   function cleanPc(p) {
     if (!p || typeof p !== 'object') return null;
     const t = Number(p.t), n = Number(p.n);
     if (!(t > 0) || !Number.isInteger(n) || n < 0 || n > 10) return null;
     const val = v => (v != null && Number(v) >= 0 && Number(v) < 1e9 ? Number(v) : null);
     const d = val(p.d);
-    if (n && d === null) return null;
     const l = (Array.isArray(p.l) ? p.l : [])
       .filter(x => Array.isArray(x) && Number(x[0]) > 0 && Number(x[0]) < 1e9 && /^[a-z0-9-]{1,60}$/.test(String(x[1])))
       .slice(0, 10).map(x => [Number(x[0]), String(x[1])]);
+    if (n && d === null) {
+      const a = val(p.a);
+      if (!(a > 0) || !/^[a-z0-9-]{1,60}$/.test(String(p.c))) return null;
+      return { d: null, e: null, n, t, l, a, c: String(p.c) };
+    }
     return { d: n ? d : null, e: n ? val(p.e) : null, n, t, l };
   }
 
@@ -457,7 +463,7 @@
       const o = byKey(k);
       if (!o || o.id !== id) { refresh(); return; } // removed, or now another search
       if (res && !res.wait && !res.err) {
-        const pc = cleanPc({ d: res.d, e: res.e, n: res.n, l: res.l, t: Date.now() });
+        const pc = cleanPc({ d: res.d, e: res.e, n: res.n, l: res.l, a: res.a, c: res.c, t: Date.now() });
         if (pc) {
           o.pc = pc;
           if (!o.ic && okIcon(res.ic)) o.ic = res.ic;
@@ -476,6 +482,15 @@
   const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
   const short = v => String(v >= 1000 ? Math.round(v) : Number(v.toPrecision(3)));
   const CUR = { divine: 'div', exalted: 'ex', chaos: 'c' };
+  // any currency's icon and name: the site's exchange list has them all
+  function curIcon(c) {
+    const known = { divine: DIV_IMG, exalted: EX_IMG, chaos: CHAOS_IMG, mirror: MIRROR_IMG }[c];
+    const e = exFlat && exFlat[c];
+    let src = known || null;
+    if (!src && e && typeof e.image === 'string') { try { src = okIcon(new URL(e.image, location.href).href); } catch (err) { /* none */ } }
+    return src ? icon(src, c) : document.createTextNode(' ' + (CUR[c] || c));
+  }
+  const curName = c => (exFlat && exFlat[c] && typeof exFlat[c].text === 'string' ? exFlat[c].text : c);
   function ago(t) {
     const m = Math.max(0, Math.round((Date.now() - t) / 60000));
     return m < 60 ? m + 'm' : m < 2880 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd';
@@ -494,6 +509,7 @@
     if (u === 'ex') box.append(icon(EX_IMG, 'ex'), el('span', 'pmf-cur-eq', '\u2248'));
     else if (u === 'exdiv') box.append(icon(EX_IMG, 'ex'), icon(DIV_IMG, 'div'));
     else if (u === 'chaos') box.append(icon(CHAOS_IMG, 'chaos'));
+    else if (u === 'mirror') box.append(icon(MIRROR_IMG, 'mirror'));
     else box.append(icon(DIV_IMG, 'div'));
     return box;
   }
@@ -549,12 +565,15 @@
       tip(chip, 'Price check: average of the 4 cheapest listings');
     } else {
       if (!pc.n) chip.textContent = '–';
-      else {
+      else if (pc.d == null) { // all in one currency with no known value
+        chip.textContent = short(pc.a);
+        chip.append(curIcon(pc.c));
+      } else {
         const ex = pc.d < 1 && pc.e > 0;
         chip.textContent = short(ex ? pc.e : pc.d);
         chip.append(icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
       }
-      const what = !pc.n ? 'No listings' : pc.n === 1 ? 'Only one listing' : 'Average of the ' + pc.n + ' cheapest listings';
+      const what = (!pc.n ? 'No listings' : pc.n === 1 ? 'Only one listing' : 'Average of the ' + pc.n + ' cheapest listings') + (pc.n && pc.d == null ? ', in ' + curName(pc.c) : '');
       const prices = pc.l.map(x => short(x[0]) + ' ' + (CUR[x[1]] || x[1])).join(' · ');
       tip(chip, what + (prices ? '\n' + prices : '') + '\nChecked ' + ago(pc.t) + ' ago, click to check again');
     }
