@@ -585,7 +585,9 @@
     }
   }
   const none = () => ({ d: null, e: null, n: 0, l: [] });
-  async function check(id, lg) {
+  const CUR_RE = /^[a-z0-9-]{1,60}$/;
+  const avg = l => l.reduce((s, v) => s + v, 0) / l.length;
+  async function check(id, lg, alts) {
     if (!LG_RE.test(lg)) return { err: 1 };
     const q = await decodeId(id);
     if (!obj(q)) return { err: 1 };
@@ -605,6 +607,9 @@
     if (!r.ok || !obj(j) || typeof j.id !== 'string' || !ID_RE.test(j.id) || !Array.isArray(j.result)) return { err: 1 };
     const ids = j.result.filter(x => typeof x === 'string' && ID_RE.test(x)).slice(0, 10);
     if (!ids.length) return none();
+    // how many of the cheapest to average: 1 per 15 matches, 1 to 4
+    const found = Number(j.total) >= ids.length && Number(j.total) < 1e9 ? Math.floor(Number(j.total)) : ids.length;
+    const want = Math.min(4, Math.max(1, Math.floor(found / 15)));
     w = await slot(() => take(true));
     if (w > 0) return { wait: w };
     let items;
@@ -618,38 +623,55 @@
       items = fj.result;
     } catch (e) { return { err: 1 }; }
     const mv = await vals, xr = await ex;
-    const m = mv || (xr > 0 ? { divine: 1, exalted: 1 / xr } : { divine: 1 });
-    const got = [], priced = []; // priced: every listing with a price, in the site's order (cheapest first)
-    let skipped = 0;
+    const m = Object.assign({}, mv || (xr > 0 ? { divine: 1, exalted: 1 / xr } : { divine: 1 }));
+    const priced = []; // every listing with a price, in the site's order (cheapest first)
     for (const x of items) {
       const p = obj(x) && obj(x.listing) && obj(x.listing.price) ? x.listing.price : null;
       const a = p ? Number(p.amount) : 0, c = p && typeof p.currency === 'string' ? p.currency : '';
-      if (!(a > 0 && isFinite(a)) || !c) continue;
+      if (!(a > 0 && a < 1e9) || !CUR_RE.test(c)) continue;
       priced.push({ a, c });
-      if (m[c] > 0) got.push({ a, c, d: a * m[c] }); else skipped++;
     }
     const pic = items.find(x => obj(x) && obj(x.item) && typeof x.item.icon === 'string');
     const ic = pic ? pic.item.icon : null; // a picture of the item, for the bookmark
-    if (skipped && (!mv || !got.length)) {
-      // a currency with no value (poe.ninja has none for mirrors): when the cheapest listings are all in that one
-      // currency, their average is given in it (a, c); else the average would be wrong
-      const top = priced.slice(0, 4);
-      if (!top.every(x => x.c === top[0].c)) return { err: 1 };
-      const a = top.reduce((s, x) => s + x.a, 0) / top.length;
-      return { d: null, e: null, n: top.length, l: top.map(x => [x.a, x.c]), a, c: top[0].c, ic };
+    // a currency among the cheapest that poe.ninja has no value for in this league (mirrors in Runes of Aldur): the
+    // same value in divines as in another league on poe.ninja (softcore first, 3 leagues at most)
+    const head = priced.slice(0, want), xs = {};
+    let miss = [...new Set(head.filter(x => !(m[x.c] > 0)).map(x => x.c))];
+    if (mv && miss.length) {
+      const hc = l => (/hardcore|\bhc\b|ssf/i.test(l) ? 1 : 0);
+      const others = [...new Set(Array.isArray(alts) ? alts : [])]
+        .filter(l => typeof l === 'string' && l && l.length <= 80 && l !== league).sort((x, y) => hc(x) - hc(y)).slice(0, 3);
+      for (const o of others) {
+        const ov = await worth(o);
+        for (const c of miss) if (ov && ov[c] > 0) { m[c] = ov[c]; xs[c] = [ov[c], o]; }
+        miss = miss.filter(c => !(m[c] > 0));
+        if (!miss.length) break;
+      }
     }
-    if (!got.length) return Object.assign(none(), { ic });
+    if (head.some(x => !(m[x.c] > 0))) {
+      // still no value: when the cheapest are all in that one currency, their average is given in it (a, c);
+      // else the average would be wrong
+      if (!head.every(x => x.c === head[0].c)) return { err: 1 };
+      return { d: null, e: null, n: head.length, f: found, l: head.map(x => [x.a, x.c]), a: avg(head.map(x => x.a)), c: head[0].c, ic };
+    }
+    const got = priced.filter(x => m[x.c] > 0).map(x => ({ a: x.a, c: x.c, d: x.a * m[x.c] }));
+    if (!got.length) return Object.assign(none(), { f: found, ic });
     got.sort((x, y) => x.d - y.d);
-    const top = got.slice(0, 4);
-    const d = top.reduce((s, x) => s + x.d, 0) / top.length;
-    const e = m.exalted > 0 ? d / m.exalted : null; // same values, so exalt listings stay exact
-    return { d, e, n: top.length, l: top.map(x => [x.a, x.c]), ic };
+    const top = got.slice(0, want);
+    const d = avg(top.map(x => x.d));
+    const e = m.exalted > 0 ? d / m.exalted : null;
+    // shown in the most valuable currency whose average is at least 1: one of the listings' currencies, divines or exalts
+    const cands = [...new Set(top.map(x => x.c).concat('divine', 'exalted'))].filter(c => m[c] > 0).sort((x, y) => m[y] - m[x]);
+    const c = cands.find(k => d / m[k] >= 0.9999) || cands[cands.length - 1];
+    const x = [...new Set(top.map(y => y.c))].filter(k => xs[k]).map(k => [k, xs[k][0], xs[k][1]]);
+    return Object.assign({ d, e, n: top.length, f: found, l: top.map(y => [y.a, y.c]), a: d / m[c], c, ic }, x.length ? { x } : {});
   }
-  // { d: average in divines, e: in exalts, n: listings averaged, l: [[amount, currency]], ic: item picture, and when
-  // they can't be valued but share a currency: d null, a: average in it, c: that currency }, or { wait: ms }, or { err }
+  // { d: average in divines, e: in exalts, a: in currency c, n: listings averaged, f: matches, l: [[amount, currency]], x: values
+  // taken from other leagues [[currency, divines, league]], ic: item picture; when they can't be valued but share a
+  // currency, d and e are null }, or { wait: ms }, or { err }
   let pcChain = Promise.resolve();
-  function price(id, lg) {
-    const p = pcChain.then(() => check(String(id || ''), String(lg || '')));
+  function price(id, lg, alts) {
+    const p = pcChain.then(() => check(String(id || ''), String(lg || ''), alts));
     pcChain = p.catch(() => {});
     return p.catch(() => ({ err: 1 }));
   }

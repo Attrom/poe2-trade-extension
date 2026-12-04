@@ -85,12 +85,22 @@
     const l = (Array.isArray(p.l) ? p.l : [])
       .filter(x => Array.isArray(x) && Number(x[0]) > 0 && Number(x[0]) < 1e9 && /^[a-z0-9-]{1,60}$/.test(String(x[1])))
       .slice(0, 10).map(x => [Number(x[0]), String(x[1])]);
-    if (n && d === null) {
-      const a = val(p.a);
-      if (!(a > 0) || !/^[a-z0-9-]{1,60}$/.test(String(p.c))) return null;
-      return { d: null, e: null, n, t, l, a, c: String(p.c) };
+    const a = val(p.a), c = /^[a-z0-9-]{1,60}$/.test(String(p.c)) ? String(p.c) : null;
+    const f = Number.isInteger(Number(p.f)) && Number(p.f) >= n && Number(p.f) < 1e9 ? Number(p.f) : null;
+    const x = (Array.isArray(p.x) ? p.x : [])
+      .filter(y => Array.isArray(y) && /^[a-z0-9-]{1,60}$/.test(String(y[0])) && Number(y[1]) > 0 && Number(y[1]) < 1e9 && typeof y[2] === 'string' && y[2].length <= 80)
+      .slice(0, 4).map(y => [String(y[0]), Number(y[1]), y[2]]);
+    let o;
+    if (n && d === null) { // listings that couldn't be valued, all in currency c
+      if (!(a > 0) || !c) return null;
+      o = { d: null, e: null, n, t, l, a, c };
+    } else {
+      o = { d: n ? d : null, e: n ? val(p.e) : null, n, t, l };
+      if (n && a > 0 && c) { o.a = a; o.c = c; } // shown in c
+      if (n && x.length) o.x = x; // values taken from other leagues
     }
-    return { d: n ? d : null, e: n ? val(p.e) : null, n, t, l };
+    if (f !== null) o.f = f;
+    return o;
   }
 
   // where a folder or bookmark is: the list holding it, its index there, and the folder of that list (null: top level)
@@ -457,13 +467,13 @@
     const id = b.id, mark = { run: true };
     checks.set(k, mark);
     refresh();
-    L.price(id, liveLg(b)).then(res => {
+    L.price(id, liveLg(b), leagues.map(l => l.id)).then(res => {
       if (checks.get(k) !== mark) return;
       checks.delete(k);
       const o = byKey(k);
       if (!o || o.id !== id) { refresh(); return; } // removed, or now another search
       if (res && !res.wait && !res.err) {
-        const pc = cleanPc({ d: res.d, e: res.e, n: res.n, l: res.l, a: res.a, c: res.c, t: Date.now() });
+        const pc = cleanPc({ d: res.d, e: res.e, n: res.n, f: res.f, l: res.l, a: res.a, c: res.c, x: res.x, t: Date.now() });
         if (pc) {
           o.pc = pc;
           if (!o.ic && okIcon(res.ic)) o.ic = res.ic;
@@ -480,7 +490,7 @@
     });
   }
   const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
-  const short = v => String(v >= 1000 ? Math.round(v) : Number(v.toPrecision(3)));
+  const short = v => String(v >= 1000 ? Math.round(v) : Math.round(v * 100) / 100 || 0.01); // 2 decimals at most
   const CUR = { divine: 'div', exalted: 'ex', chaos: 'c' };
   // any currency's icon and name: the site's exchange list has them all
   function curIcon(c) {
@@ -488,7 +498,7 @@
     const e = exFlat && exFlat[c];
     let src = known || null;
     if (!src && e && typeof e.image === 'string') { try { src = okIcon(new URL(e.image, location.href).href); } catch (err) { /* none */ } }
-    return src ? icon(src, c) : document.createTextNode(' ' + (CUR[c] || c));
+    return src ? icon(src, { divine: 'div', exalted: 'ex' }[c] || c) : document.createTextNode(' ' + (CUR[c] || c));
   }
   const curName = c => (exFlat && exFlat[c] && typeof exFlat[c].text === 'string' ? exFlat[c].text : c);
   function ago(t) {
@@ -562,20 +572,22 @@
     } else if (!pc) {
       chip.classList.add('pmf-none');
       chip.append(icon(DIV_IMG, 'div'));
-      tip(chip, 'Price check: average of the 4 cheapest listings');
+      tip(chip, 'Price check: average of the cheapest listings, 1 per 15 found (1 to 4)');
     } else {
       if (!pc.n) chip.textContent = '–';
-      else if (pc.d == null) { // all in one currency with no known value
+      else if (pc.c && pc.a > 0) { // in the most valuable currency with an average of at least 1
         chip.textContent = short(pc.a);
         chip.append(curIcon(pc.c));
-      } else {
+      } else { // checked by an older version
         const ex = pc.d < 1 && pc.e > 0;
         chip.textContent = short(ex ? pc.e : pc.d);
         chip.append(icon(ex ? EX_IMG : DIV_IMG, ex ? 'ex' : 'div'));
       }
-      const what = (!pc.n ? 'No listings' : pc.n === 1 ? 'Only one listing' : 'Average of the ' + pc.n + ' cheapest listings') + (pc.n && pc.d == null ? ', in ' + curName(pc.c) : '');
+      const of = pc.f != null ? ' of ' + pc.f : '';
+      const what = (!pc.n ? 'No listings' : pc.n === 1 ? 'The cheapest' + of + ' listings' : 'Average of the ' + pc.n + ' cheapest' + of + ' listings') + (pc.n && pc.d == null ? ', in ' + curName(pc.c) : '');
       const prices = pc.l.map(x => short(x[0]) + ' ' + (CUR[x[1]] || x[1])).join(' · ');
-      tip(chip, what + (prices ? '\n' + prices : '') + '\nChecked ' + ago(pc.t) + ' ago, click to check again');
+      const rates = (pc.x || []).map(([c, v, lg]) => '1 ' + (CUR[c] || c) + ' = ' + short(v) + ' div (' + lg + ')').join(' · ');
+      tip(chip, what + (prices ? '\n' + prices : '') + (rates ? '\n' + rates : '') + '\nChecked ' + ago(pc.t) + ' ago, click to check again');
     }
     return chip;
   }
