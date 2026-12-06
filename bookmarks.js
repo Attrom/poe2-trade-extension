@@ -420,13 +420,15 @@
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mp > 0, mu: b.mu });
   // what a live search runs: a folder's searches (its subfolders' too), or one search bookmark
   const liveOf = x => (isFolder(x) ? liveItems(x) : x && x.type === 'search' ? [x] : []);
-  // a folder or one bookmark as a live search in this tab; again to stop it
+  // a folder or one bookmark as a live search in a new tab; again (from any tab) to stop it
+  const liveElsewhere = k => { const L = liveApi(); return !!L && !!L.elsewhere && L.elsewhere().includes(k); };
   function toggleLive(k) {
     const L = liveApi(), st = L && L.status();
     if (!L || (st && st.pending)) return;
     if (st && st.key === k) { L.stop(); return; }
+    if (liveElsewhere(k)) { L.stopElsewhere(k); return; }
     const x = byKey(k), items = liveOf(x);
-    if (items.length) L.launch(items.map(plain), liveLg(items[0]), x.k);
+    if (items.length) L.launch(items.map(plain), liveLg(items[0]), x.k, true);
   }
   // changes to the running folder or bookmark (max price, added, removed) apply to its live search
   function syncLive() {
@@ -836,9 +838,9 @@
     rowEvents(fh, f.k);
     const caret = tip(el('span', 'pmf-bm-caret' + (f.open ? ' pmf-open' : '')), f.open ? 'Collapse' : 'Expand');
     caret.append(svgIcon('chev'));
-    const running = !!ctx.live && ctx.live.key === f.k;
+    const running = (!!ctx.live && ctx.live.key === f.k) || liveElsewhere(f.k);
     const bolt = tip(button('', 'pmf-bm-bolt' + (running ? ' pmf-on' : ''), () => toggleLive(f.k)),
-      running ? 'Stop the multi live search' : 'Live search everything in this folder, in this tab');
+      running ? 'Stop the multi live search' : 'Live search everything in this folder, in a new tab');
     bolt.append(liveIcon());
     bolt.disabled = !running && !liveItems(f).length;
     fh.append(caret, el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(bookmarksIn(f).length)), bolt);
@@ -896,9 +898,9 @@
     }
     const ra = el('span', 'pmf-bm-acts');
     if (b.type === 'search') {
-      const running = !!ctx.live && ctx.live.key === b.k;
+      const running = (!!ctx.live && ctx.live.key === b.k) || liveElsewhere(b.k);
       const lv = tip(button('', 'pmf-bm-rlive' + (running ? ' pmf-on' : ''), () => toggleLive(b.k)),
-        running ? 'Stop the live search' : 'Live search this, in this tab');
+        running ? 'Stop the live search' : 'Live search this, in a new tab');
       lv.append(liveIcon());
       ra.append(lv);
     }

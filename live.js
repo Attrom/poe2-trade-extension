@@ -11,6 +11,8 @@
   if (window.__pmfLive) return;
 
   const KEY = 'pmf.multilive', LOG = 'pmf.fetchlog';
+  const HAND = 'pmf.multilive.hand'; // localStorage: a launch handed to a new tab { path, t, s: state }
+  const TAB = Math.random().toString(36).slice(2) + Date.now().toString(36); // this page, among the tabs
   const MAX = 20; // searches per tab, the page's own one included
   const COLORS = 20; // palette size, see [data-pmf-c] in style.css
   const ID_RE = /^[A-Za-z0-9_-]+$/, LG_RE = /^[A-Za-z0-9%_.~!*'()-]+$/;
@@ -362,6 +364,14 @@
   // the path this document was loaded with, before the site rewrites it
   let navPath = location.pathname;
   try { const nav = performance.getEntriesByType('navigation')[0]; if (nav && nav.name) navPath = new URL(nav.name).pathname; } catch (e) { /* keep */ }
+  // a launch from another tab, for this new tab: take it over (once) as this tab's own
+  try {
+    const h = JSON.parse(localStorage.getItem(HAND) || 'null'), dec = x => { try { return decodeURIComponent(x); } catch (e) { return x; } };
+    if (obj(h) && typeof h.t === 'number' && Date.now() - h.t < 30000 && typeof h.path === 'string' && dec(h.path) === dec(navPath) && valid(h.s)) {
+      localStorage.removeItem(HAND);
+      sessionStorage.setItem(KEY, JSON.stringify(h.s));
+    } else if (obj(h) && !(Date.now() - h.t < 30000)) localStorage.removeItem(HAND);
+  } catch (e) { /* storage off */ }
   // a multi live may resume in this tab: pace its fetches from the start, not only once it has begun
   let early = false;
   try { early = valid(JSON.parse(sessionStorage.getItem(KEY))) && /\/live$/.test(location.pathname); } catch (e) { /* none */ }
@@ -688,6 +698,7 @@
     document.dispatchEvent(new Event('pmf-live-sync')); // edits made while starting apply now
   }
   function end() {
+    if (state && bc) bc.postMessage({ a: 'end', id: TAB });
     stopSockets();
     queue.length = 0;
     state = null;
@@ -711,10 +722,14 @@
     end();
     if (live) away(location.pathname.replace(/\/live$/, ''), emit);
   }
-  async function launch(entries, lg, key) {
+  // newTab: run it in a new tab (this page stays as it is); when the browser blocks the tab, in this one
+  async function launch(entries, lg, key, newTab) {
     if (pending || leaving || !LG_RE.test(String(lg))) return;
     const all = (entries || []).filter(b => obj(b) && typeof b.k === 'string' && ID_RE.test(String(b.id)));
     if (!all.length) return;
+    // opened now, while the click still counts for the popup blocker; its address comes once the ids are ready
+    let tab = null;
+    if (newTab) { try { tab = window.open('about:blank', '_blank'); } catch (e) { tab = null; } }
     pending = String(key);
     emit();
     const use = all.slice(0, MAX);
@@ -722,14 +737,24 @@
     pending = null;
     const list = [];
     use.forEach((b, i) => { if (ID_RE.test(String(ids[i]))) list.push({ k: b.k, id: ids[i], c: list.length % COLORS, g: sigOf(b) }); });
-    if (!list.length) { emit(); return; }
+    if (!list.length) { if (tab) try { tab.close(); } catch (e) { /* gone */ } emit(); return; }
+    const path = '/trade2/search/poe2/' + lg + '/' + list[0].id + '/live';
+    if (tab && !tab.closed) {
+      const s = { key: String(key), lg, t: Date.now(), path: null, list, skip: all.slice(MAX).map(b => b.k) };
+      try {
+        localStorage.setItem(HAND, JSON.stringify({ path, t: Date.now(), s }));
+        tab.location.replace(location.origin + path);
+        emit();
+        return;
+      } catch (e) { try { tab.close(); } catch (e2) { /* gone */ } }
+    }
     stopSockets();
     queue.length = 0;
     begun = false;
     state = { key: String(key), lg, t: Date.now(), path: null, list, skip: all.slice(MAX).map(b => b.k) };
     persist();
     emit();
-    away('/trade2/search/poe2/' + lg + '/' + list[0].id + '/live', () => { stopSockets(); state = null; begun = false; colorOf.clear(); paint(); emit(); });
+    away(path, () => { stopSockets(); state = null; begun = false; colorOf.clear(); paint(); emit(); });
   }
   // one bookmark live, with its max price when that is on
   async function open(b, lg) {
@@ -806,14 +831,34 @@
   }
 
   // a duplicated tab carries a copy of the session: the multi live stays with the tab that runs it
+  // other tabs also hear which folder or bookmark this tab runs live, so their panels show it, and can stop it here
   let bc = null;
+  const remote = new Map(); // other tab -> { key, t }
+  const announce = () => { if (bc && state && begun && !leaving) bc.postMessage({ a: 'run', id: TAB, key: state.key }); };
   try {
     bc = new BroadcastChannel('pmf-live');
     bc.addEventListener('message', ev => {
       const d = ev.data;
-      if (obj(d) && d.q === 'who' && state && begun && !leaving && state.t === d.t) bc.postMessage({ a: 'me', t: d.t });
+      if (!obj(d)) return;
+      if (d.q === 'who' && state && begun && !leaving && state.t === d.t) bc.postMessage({ a: 'me', t: d.t });
+      else if (d.q === 'runs') announce();
+      else if (d.q === 'stop' && state && begun && !leaving && state.key === d.key) stop();
+      else if (d.a === 'run' && typeof d.id === 'string' && typeof d.key === 'string') {
+        const had = remote.get(d.id);
+        remote.set(d.id, { key: d.key, t: Date.now() });
+        if (!had || had.key !== d.key) emit();
+      } else if (d.a === 'end' && remote.delete(d.id)) emit();
     });
+    bc.postMessage({ q: 'runs' });
+    addEventListener('pagehide', () => { if (state) bc.postMessage({ a: 'end', id: TAB }); });
   } catch (e) { bc = null; }
+  // folders and bookmarks running live in other tabs
+  function elsewhere() {
+    const now = Date.now(), keys = [];
+    for (const [id, r] of remote) if (now - r.t > 8000) remote.delete(id); else keys.push(r.key);
+    return keys;
+  }
+  const stopElsewhere = key => { if (bc) bc.postMessage({ q: 'stop', key: String(key) }); };
   function runElsewhere(t) {
     if (!bc) return Promise.resolve(false);
     return new Promise(resolve => {
@@ -871,8 +916,16 @@
     });
   }
   // the page changes its URL when live search stops; it may also rewrite the search id
+  let lastAnnounce = 0;
   setInterval(() => {
     if (state && begun && !leaving) beat();
+    if (Date.now() - lastAnnounce > 3000) {
+      lastAnnounce = Date.now();
+      announce();
+      const n = remote.size;
+      elsewhere();
+      if (remote.size !== n) emit();
+    }
     if (!state || !state.path || leaving) return;
     const p = location.pathname;
     if (p === state.path) return;
@@ -880,7 +933,7 @@
   }, 1000);
   new MutationObserver(() => { if (colorOf.size) paintSoon(); }).observe(document.documentElement, { childList: true, subtree: true });
 
-  window.__pmfLive = { launch, open, stop, sync, status, liveId, cachedLiveId, same, uncap, price };
+  window.__pmfLive = { launch, open, stop, sync, status, elsewhere, stopElsewhere, liveId, cachedLiveId, same, uncap, price };
 
   (function wait(n) {
     const el = document.querySelector('#trade');
