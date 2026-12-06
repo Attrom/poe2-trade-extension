@@ -204,6 +204,23 @@
     syncItemOptions();
   }
 
+  // the rows of the bases group in the open item search dropdown get their own background: its header and the rows
+  // up to the next group header (the dropdown has no group ids, only header rows with the group's label)
+  let basesList = null;
+  function markBases() {
+    const ul = document.querySelector('.search-select .multiselect__content');
+    if (!ul) return;
+    if (ul !== basesList) { basesList = ul; new MutationObserver(markBases).observe(ul, { childList: true, subtree: true, characterData: true }); }
+    const label = itemsGroup ? itemsGroup.label : null;
+    let inGroup = false;
+    for (const li of ul.children) {
+      const head = li.querySelector('.multiselect__option--disabled');
+      if (head) inGroup = !!label && head.textContent.trim() === label;
+      li.classList.toggle('pmf-base-head', !!head && inGroup);
+      li.classList.toggle('pmf-base', !head && inGroup);
+    }
+  }
+
   // the item search keeps a cached copy of the group list; put the group there too
   function syncItemOptions() {
     const el = document.querySelector('.search-select');
@@ -466,6 +483,7 @@
     document.addEventListener('mousedown', closePopup);
     document.addEventListener('input', scheduleScan, true);
     new MutationObserver(muts => {
+      markBases();
       if (muts.some(m => [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && !(n.classList && (n.classList.contains('pmf-tier') || n.classList.contains('pmf-pop')))))) scheduleScan();
     }).observe(document.body, { childList: true, subtree: true });
     scheduleScan();

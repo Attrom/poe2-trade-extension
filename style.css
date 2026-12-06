@@ -213,3 +213,7 @@
 .pmf-bm-mpbox .pmf-bm-edit.pmf-bm-mpedit { flex: 0 0 56px; width: 56px; }
 .pmf-bm-btn.pmf-bm-unit { display: inline-flex; align-items: center; padding: 0 2px; background: none; }
 .pmf-dot { display: inline-block; margin: 0 1px; font-weight: 900; font-size: 1.35em; line-height: 0; color: #e0e0e0; transform: translateY(-1px); }
+/* item search: the selected category's bases */
+.search-select .multiselect__element.pmf-base > .multiselect__option:not(.multiselect__option--highlight),
+.search-select .multiselect__element.pmf-base-head > .multiselect__option { background: #2e281c; }
+.search-select .multiselect__element.pmf-base-head > .multiselect__option { color: #c9a86a; }
