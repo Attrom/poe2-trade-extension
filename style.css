@@ -1,5 +1,6 @@
 .filter-select-mutate .multiselect__content-wrapper,
-.filter-group-select .multiselect__content-wrapper {
+.filter-group-select .multiselect__content-wrapper,
+.search-select .multiselect__content-wrapper {
   max-height: 75vh !important;
 }
 
