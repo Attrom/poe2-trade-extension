@@ -1,4 +1,4 @@
-// Isolated-world bridge: keeps bookmarks in chrome.storage.local for the page script (bookmarks.js) and relays currency value requests (live.js).
+// Isolated-world bridge: keeps bookmarks in chrome.storage.local for the page script (bookmarks.js) and relays currency value and new tab requests (live.js).
 (() => {
   const KEY = 'pmf.bookmarks';
   // a tab left open while the extension is reloaded or updated keeps this copy, cut off from the extension
@@ -33,5 +33,16 @@
     try {
       chrome.runtime.sendMessage({ q: d.v ? 'pmf-values' : 'pmf-rate', lg: d.lg }, r => { void chrome.runtime.lastError; reply(r); });
     } catch (e) { reply(null); }
+  });
+  // a live search in a new tab behind this one (live.js)
+  document.addEventListener('pmf-tab-req', ev => {
+    let d = null;
+    try { d = JSON.parse(ev.detail); } catch (e) { return; }
+    if (!d || typeof d.path !== 'string' || d.path.length > 8000) return;
+    const reply = ok => document.dispatchEvent(new CustomEvent('pmf-tab', { detail: JSON.stringify({ n: d.n, ok: ok === true }) }));
+    if (!alive()) { reply(false); return; }
+    try {
+      chrome.runtime.sendMessage({ q: 'pmf-tab', path: d.path }, r => { void chrome.runtime.lastError; reply(r); });
+    } catch (e) { reply(false); }
   });
 })();

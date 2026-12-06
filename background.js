@@ -5,6 +5,18 @@
 const TTL = 30 * 60 * 1000, FAIL_TTL = 5 * 60 * 1000;
 const inflight = new Map();
 
+// a live search launched from the trade page opens in a new tab next to it, without taking the focus
+const LIVE_PATH = /^\/trade2\/search\/poe2\/[A-Za-z0-9%_.~!*'()-]+\/[A-Za-z0-9_-]+\/live$/;
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.q !== 'pmf-tab') return;
+  const from = sender && sender.tab;
+  if (!from || typeof msg.path !== 'string' || msg.path.length > 8000 || !LIVE_PATH.test(msg.path)) { reply(false); return; }
+  const o = { url: 'https://www.pathofexile.com' + msg.path, active: false, windowId: from.windowId, openerTabId: from.id };
+  if (from.index >= 0) o.index = from.index + 1;
+  chrome.tabs.create(o, t => reply(!chrome.runtime.lastError && !!t));
+  return true;
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || (msg.q !== 'pmf-rate' && msg.q !== 'pmf-values') || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;
   let p = inflight.get(msg.lg);

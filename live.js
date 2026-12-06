@@ -102,6 +102,23 @@
     return e.p;
   }
   const rate = league => ask(rates, league, false, okRate, 1800000);
+  // a new tab behind this one, opened by the background script (a page can only open tabs in front);
+  // false when the extension can't be reached
+  const tabWait = new Map();
+  document.addEventListener('pmf-tab', ev => {
+    let d = null;
+    try { d = JSON.parse(ev.detail); } catch (e) { return; }
+    const done = obj(d) && tabWait.get(d.n);
+    if (!done) return;
+    tabWait.delete(d.n);
+    done(d.ok === true);
+  });
+  const bgTab = path => new Promise(resolve => {
+    const n = ++rq;
+    tabWait.set(n, resolve);
+    document.dispatchEvent(new CustomEvent('pmf-tab-req', { detail: JSON.stringify({ n, path }) }));
+    setTimeout(() => { if (tabWait.delete(n)) resolve(false); }, 4000);
+  });
   const worth = league => ask(worths, league, true, okWorth, 60000);
 
   /* ---------- search ids are base64url(gzip(query JSON)) ---------- */
@@ -722,32 +739,33 @@
     end();
     if (live) away(location.pathname.replace(/\/live$/, ''), emit);
   }
-  // newTab: run it in a new tab (this page stays as it is); when the browser blocks the tab, in this one
+  // newTab: run it in a new tab behind this one (this page stays as it is and keeps the focus); without the
+  // extension, a tab the page opens itself (in front); when the browser blocks that too, in this tab
   async function launch(entries, lg, key, newTab) {
     if (pending || leaving || !LG_RE.test(String(lg))) return;
     const all = (entries || []).filter(b => obj(b) && typeof b.k === 'string' && ID_RE.test(String(b.id)));
     if (!all.length) return;
-    // opened now, while the click still counts for the popup blocker; its address comes once the ids are ready
-    let tab = null;
-    if (newTab) { try { tab = window.open('about:blank', '_blank'); } catch (e) { tab = null; } }
     pending = String(key);
     emit();
     const use = all.slice(0, MAX);
     const ids = await Promise.all(use.map(b => liveId(b, lg).catch(() => b.id)));
-    pending = null;
     const list = [];
     use.forEach((b, i) => { if (ID_RE.test(String(ids[i]))) list.push({ k: b.k, id: ids[i], c: list.length % COLORS, g: sigOf(b) }); });
-    if (!list.length) { if (tab) try { tab.close(); } catch (e) { /* gone */ } emit(); return; }
+    if (!list.length) { pending = null; emit(); return; }
     const path = '/trade2/search/poe2/' + lg + '/' + list[0].id + '/live';
-    if (tab && !tab.closed) {
+    if (newTab) {
       const s = { key: String(key), lg, t: Date.now(), path: null, list, skip: all.slice(MAX).map(b => b.k) };
+      let ok = false;
       try {
         localStorage.setItem(HAND, JSON.stringify({ path, t: Date.now(), s }));
-        tab.location.replace(location.origin + path);
-        emit();
-        return;
-      } catch (e) { try { tab.close(); } catch (e2) { /* gone */ } }
+        ok = await bgTab(path);
+        if (!ok) { const w = window.open('about:blank', '_blank'); if (w) { w.location.replace(location.origin + path); ok = true; } }
+      } catch (e) { ok = false; }
+      pending = null;
+      if (ok) { emit(); return; }
+      try { localStorage.removeItem(HAND); } catch (e) { /* storage off */ }
     }
+    pending = null;
     stopSockets();
     queue.length = 0;
     begun = false;
@@ -922,6 +940,8 @@
     if (Date.now() - lastAnnounce > 3000) {
       lastAnnounce = Date.now();
       announce();
+      // a running tab in the background may be held to one timer a minute; asked, it answers at once
+      if (bc) bc.postMessage({ q: 'runs' });
       const n = remote.size;
       elsewhere();
       if (remote.size !== n) emit();
