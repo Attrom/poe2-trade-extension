@@ -17,6 +17,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true;
 });
 
+// live searches in several tabs: the one with the newest find becomes the tab shown in its window. The window is
+// never brought to the front (the game keeps the focus), and the tab shown is left only when it says it may be
+// (bridge.js): it shows a live search and is not in use
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.q !== 'pmf-found') return;
+  const from = sender && sender.tab;
+  if (!from || from.active || typeof from.id !== 'number' || from.id < 0) return;
+  chrome.tabs.query({ active: true, windowId: from.windowId }, tabs => {
+    const cur = !chrome.runtime.lastError && tabs && tabs[0];
+    if (!cur || cur.id === from.id) return;
+    chrome.tabs.sendMessage(cur.id, { q: 'pmf-leave' }, ok => {
+      if (chrome.runtime.lastError || ok !== true) return;
+      chrome.tabs.update(from.id, { active: true }, () => void chrome.runtime.lastError);
+    });
+  });
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || (msg.q !== 'pmf-rate' && msg.q !== 'pmf-values') || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;
   let p = inflight.get(msg.lg);
