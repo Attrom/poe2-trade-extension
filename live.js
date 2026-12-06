@@ -445,6 +445,8 @@
       try { d = JSON.parse(ev.data); } catch (x) { return; }
       if (!obj(d)) return;
       if (d.auth) { s.tries = 0; s.s = 'on'; emitSoon(); }
+      // as the page does for its own live socket: from now on its Travel to Hideout clicks carry the click's details
+      if (d.debug && root) root.debug = true;
       if (d.count > 0 && typeof d.result === 'string') hit(e, d);
     };
     ws.onclose = ev => {
