@@ -418,21 +418,21 @@
   const liveLg = leagueOf;
   // live searches use the max price whenever it is above 0
   const plain = b => ({ k: b.k, id: b.id, mp: b.mp, mpOn: b.mp > 0, mu: b.mu });
-  // a folder's searches (its subfolders' too) as one multi live search in this tab; again to stop it
+  // what a live search runs: a folder's searches (its subfolders' too), or one search bookmark
+  const liveOf = x => (isFolder(x) ? liveItems(x) : x && x.type === 'search' ? [x] : []);
+  // a folder or one bookmark as a live search in this tab; again to stop it
   function toggleLive(k) {
     const L = liveApi(), st = L && L.status();
     if (!L || (st && st.pending)) return;
     if (st && st.key === k) { L.stop(); return; }
-    const f = byKey(k);
-    const items = isFolder(f) ? liveItems(f) : [];
-    if (items.length) L.launch(items.map(plain), liveLg(items[0]), f.k);
+    const x = byKey(k), items = liveOf(x);
+    if (items.length) L.launch(items.map(plain), liveLg(items[0]), x.k);
   }
-  // changes to the running folder (max price, added, removed) apply to its live search
+  // changes to the running folder or bookmark (max price, added, removed) apply to its live search
   function syncLive() {
     const L = liveApi(), st = L && L.status();
     if (!st || st.pending || !data) return;
-    const f = byKey(st.key);
-    L.sync(isFolder(f) ? liveItems(f).map(plain) : [], st.key);
+    L.sync(liveOf(byKey(st.key)).map(plain), st.key);
   }
   // the page's search to store in a bookmark: as it is, but without the max price written in for live
   function update(k) {
@@ -895,6 +895,13 @@
       row.append(chip);
     }
     const ra = el('span', 'pmf-bm-acts');
+    if (b.type === 'search') {
+      const running = !!ctx.live && ctx.live.key === b.k;
+      const lv = tip(button('', 'pmf-bm-rlive' + (running ? ' pmf-on' : ''), () => toggleLive(b.k)),
+        running ? 'Stop the live search' : 'Live search this, in this tab');
+      lv.append(liveIcon());
+      ra.append(lv);
+    }
     const upd = act('upd', 'Replace with the search on the page', () => update(b.k));
     upd.disabled = !(w && w.id) || cur;
     ra.append(upd);
