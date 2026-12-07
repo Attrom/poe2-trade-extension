@@ -85,6 +85,8 @@
 .pmf-bm-foot { border-top: 1px solid #2a2a2a; }
 .pmf-bm-switch { display: flex; align-items: center; gap: 7px; margin-left: auto; padding: 0 2px; font: inherit; font-size: 15px; color: #777; background: none; border: 0; cursor: pointer; }
 .pmf-bm-switch.pmf-on { color: #a38d6d; }
+.pmf-bm-switch[hidden] { display: none; }
+.pmf-bm-af:not([hidden]) + .pmf-bm-switch { margin-left: 14px; }
 .pmf-sw { position: relative; width: 30px; height: 16px; border-radius: 8px; background: #2a2a2a; border: 1px solid #4a4a4a; box-sizing: border-box; transition: background .12s, border-color .12s; }
 .pmf-sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: #777; transition: left .12s, background .12s; }
 .pmf-bm-switch.pmf-on .pmf-sw { background: #4a3d28; border-color: #8a7656; }

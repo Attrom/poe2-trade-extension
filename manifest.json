@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PoE2 Trade Mod Filter",
-  "version": "1.6.22",
+  "version": "1.6.23",
   "description": "Category modifier groups, tier picker, search bookmarks with price checks, one-tab multi live search and a fixed Travel to Hideout button for the PoE2 trade site.",
   "content_scripts": [
     {

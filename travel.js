@@ -5,10 +5,21 @@
 // With live searches in several tabs, a tab with a new find asks to be the tab shown (bridge.js, background.js);
 // the tab shown tells whether it may be left, from the marks kept here on <html>: data-pmf-live (a live search),
 // data-pmf-hold (until when its Travel button was just pressed), data-pmf-down (a mouse button is down).
+// Asking to be shown can be switched off per tab (the panel's Auto focus switch, kept in this tab's sessionStorage).
 (() => {
   'use strict';
   if (window.__pmfTravel) return;
-  window.__pmfTravel = true;
+  const AF = 'pmf.autofocus'; // '0' = this tab's finds don't switch to it
+  let autoFocus = true, wasLive = null;
+  try { autoFocus = sessionStorage.getItem(AF) !== '0'; } catch (e) { /* storage off */ }
+  window.__pmfTravel = {
+    live: () => /\/live$/.test(location.pathname),
+    autoFocus: () => autoFocus,
+    setAutoFocus(on) {
+      autoFocus = !!on;
+      try { sessionStorage.setItem(AF, autoFocus ? '1' : '0'); } catch (e) { /* this page only */ }
+    },
+  };
 
   const ATTR = 'data-pmf-pin', HOLD = 10000;
   let held = null, heldUntil = 0, queued = false, found = null;
@@ -32,10 +43,11 @@
     if (row && !row.hasAttribute(ATTR)) row.setAttribute(ATTR, '');
     const live = /\/live$/.test(location.pathname);
     mark('data-pmf-live', live, '');
+    if (live !== wasLive) { wasLive = live; document.dispatchEvent(new Event('pmf-travel')); }
     mark('data-pmf-hold', held && Date.now() < heldUntil, String(heldUntil));
     // a new newest result with a Travel button: show this tab
     const n = live ? newest() : null, id = n && (n.getAttribute('data-id') || n);
-    if (n && id !== found) document.dispatchEvent(new Event('pmf-found'));
+    if (n && id !== found && autoFocus) document.dispatchEvent(new Event('pmf-found'));
     found = live ? id || found : null;
   }
   const soon = () => { if (!queued) { queued = true; queueMicrotask(update); } };

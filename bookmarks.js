@@ -793,6 +793,22 @@
     file.accept = '.json,application/json';
     file.hidden = true;
     file.addEventListener('change', () => { if (file.files[0]) importData(file.files[0]); file.value = ''; });
+    // a live search tab: switch to it when it finds something (travel.js); on / off for this tab
+    const af = el('button', 'pmf-bm-switch pmf-bm-af');
+    af.type = 'button';
+    af.setAttribute('role', 'switch');
+    af.append(el('span', 'pmf-sw-label', 'Auto focus'), el('span', 'pmf-sw'));
+    const travel = () => (window.__pmfTravel && typeof window.__pmfTravel === 'object' ? window.__pmfTravel : null);
+    const showAf = () => {
+      const t = travel(), on = !!t && t.autoFocus();
+      af.hidden = !t || !t.live();
+      af.classList.toggle('pmf-on', on);
+      af.setAttribute('aria-checked', String(on));
+    };
+    showAf();
+    tip(af, 'Switch to this tab when its live search finds something');
+    af.addEventListener('click', () => { const t = travel(); if (!t) return; t.setAutoFocus(!t.autoFocus()); showAf(); hideTip(); });
+    document.addEventListener('pmf-travel', showAf);
     // tooltips on / off
     const sw = el('button', 'pmf-bm-switch');
     sw.type = 'button';
@@ -808,7 +824,7 @@
       hideTip();
     });
     window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; showSw(); hideTip(); } });
-    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, sw);
+    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, af, sw);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }
