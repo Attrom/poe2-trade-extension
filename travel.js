@@ -3,8 +3,8 @@
 // mouse click, and nothing here ever clicks. After the button is pressed it stays on that result for 10 s, so a
 // second click ("In demand. Teleport anyway?") goes to the same item even if a newer one arrives.
 // With live searches in several tabs, a tab with a new find asks to be the tab shown (bridge.js, background.js);
-// the tab shown tells whether it may be left, from the marks kept here on <html>: data-pmf-live (a live search),
-// data-pmf-hold (until when its Travel button was just pressed), data-pmf-down (a mouse button is down).
+// a trade tab shown tells whether it may be left, from the marks kept here on <html>: data-pmf-hold (until when
+// its Travel button was just pressed), data-pmf-down (a mouse button is down); data-pmf-live marks a live search.
 // Asking to be shown can be switched off per tab (the panel's Auto focus switch, kept in this tab's sessionStorage).
 (() => {
   'use strict';
@@ -58,7 +58,7 @@
     if (row && ev.target.closest('.direct-btn')) { held = row; heldUntil = Date.now() + HOLD; update(); }
     mark('data-pmf-down', true, '');
   }, true);
-  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => mark('data-pmf-down', false), true);
+  for (const t of ['pointerup', 'pointercancel', 'dragend']) addEventListener(t, () => mark('data-pmf-down', false), true);
   addEventListener('blur', ev => { if (ev.target === window) mark('data-pmf-down', false); });
   new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
   setInterval(update, 500);

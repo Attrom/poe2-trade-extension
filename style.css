@@ -237,11 +237,12 @@ html.pmf-band-on body { padding-top: 36px; }
 .search-select .multiselect__element.pmf-base-head > .multiselect__option { background: #2e281c; }
 .search-select .multiselect__element.pmf-base-head > .multiselect__option { color: #c9a86a; }
 
-/* live search: the newest result's Travel to Hideout button, big, at one spot (travel.js) */
+/* live search: the newest result's Travel to Hideout button, big, at one spot (travel.js): over the site's logo
+   (192 px tall, 5 px below the live band) */
 .resultset > .row[data-pmf-pin] { box-shadow: inset 3px 0 0 #e2c48a; }
 .resultset > .row[data-pmf-pin] .direct-btn {
-  position: fixed !important; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 2147483000;
-  min-width: 260px; height: 64px; padding: 0 28px !important; white-space: nowrap;
-  font-size: 18px !important; line-height: 62px !important;
-  border: 1px solid #e2c48a !important; border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, .6);
+  position: fixed !important; left: 50%; top: 73px; transform: translateX(-50%); z-index: 2147483000;
+  min-width: 520px; height: 128px; padding: 0 56px !important; white-space: nowrap;
+  font-size: 36px !important; line-height: 124px !important;
+  border: 2px solid #e2c48a !important; border-radius: 12px; box-shadow: 0 12px 48px rgba(0, 0, 0, .6);
 }

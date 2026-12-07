@@ -35,8 +35,8 @@
     } catch (e) { reply(null); }
   });
   // live searches in several tabs (travel.js): a tab with a new find asks to be the tab shown; the tab shown
-  // agrees to be left only while it shows a live search that is not in use (Travel just pressed, a mouse button
-  // down, or typing in it while the browser has the focus)
+  // agrees to be left while it is not in use (Travel just pressed, a mouse button down, or typing in it while the
+  // browser has the focus)
   document.addEventListener('pmf-found', () => {
     if (!alive()) return;
     try { chrome.runtime.sendMessage({ q: 'pmf-found' }, () => void chrome.runtime.lastError); } catch (e) { /* cut off */ }
@@ -47,7 +47,7 @@
       const de = document.documentElement, a = document.activeElement;
       const typing = document.hasFocus() && !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' ||
         (a.tagName === 'INPUT' && /^(text|search|number|email|url|tel|password)$/.test(a.type)));
-      reply(de.hasAttribute('data-pmf-live') && !de.hasAttribute('data-pmf-down') && !typing &&
+      reply(!de.hasAttribute('data-pmf-down') && !typing &&
         !(Number(de.getAttribute('data-pmf-hold')) > Date.now()));
     });
   } catch (e) { /* cut off */ }

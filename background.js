@@ -18,18 +18,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 // live searches in several tabs: the one with the newest find becomes the tab shown in its window. The window is
-// never brought to the front (the game keeps the focus), and the tab shown is left only when it says it may be
-// (bridge.js): it shows a live search and is not in use
+// never brought to the front (the game keeps the focus). A trade tab shown is left when it says it may be
+// (bridge.js: not in use); any other page shown is left only while the browser is not the window in use
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || msg.q !== 'pmf-found') return;
   const from = sender && sender.tab;
   if (!from || from.active || typeof from.id !== 'number' || from.id < 0) return;
+  const show = () => chrome.tabs.update(from.id, { active: true }, () => void chrome.runtime.lastError);
   chrome.tabs.query({ active: true, windowId: from.windowId }, tabs => {
     const cur = !chrome.runtime.lastError && tabs && tabs[0];
     if (!cur || cur.id === from.id) return;
     chrome.tabs.sendMessage(cur.id, { q: 'pmf-leave' }, ok => {
-      if (chrome.runtime.lastError || ok !== true) return;
-      chrome.tabs.update(from.id, { active: true }, () => void chrome.runtime.lastError);
+      if (!chrome.runtime.lastError) { if (ok === true) show(); return; }
+      chrome.windows.get(from.windowId, w => { if (!chrome.runtime.lastError && w && !w.focused) show(); });
     });
   });
 });
