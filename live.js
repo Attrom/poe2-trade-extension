@@ -426,11 +426,29 @@
     lastBeat = now;
     lock(() => { const l = readLog(now); l.active = now + 90000; writeLog(l); });
   }
+  // the listings live searches find, with their prices, for whoever listens (band.js): the page's own live hits
+  // (item fetches by token) and a multi live search's
+  const heard = [];
+  function tell(entries) {
+    if (!heard.length || !Array.isArray(entries)) return;
+    const out = [];
+    for (const x of entries) {
+      const p = obj(x) && obj(x.listing) && x.listing.price;
+      if (obj(p) && typeof p.amount === 'number' && isFinite(p.amount) && p.amount > 0 && typeof p.currency === 'string' && /^[a-z0-9-]{1,60}$/.test(p.currency))
+        out.push({ id: String(x.id), a: p.amount, c: p.currency });
+    }
+    if (out.length) for (const f of heard) try { f(out); } catch (e) { /* its problem */ }
+  }
+  function tap(r) {
+    if (heard.length && r && r.ok) r.clone().json().then(j => tell(obj(j) && j.result)).catch(() => { /* not JSON */ });
+    return r;
+  }
   window.fetch = function (input, init) {
     let url = '';
     try { url = typeof input === 'string' ? input : String((input && input.url) || input || ''); } catch (e) { /* not a URL */ }
-    if (url.indexOf('/api/trade2/fetch/') < 0 || !pacing()) return nativeFetch(input, init);
-    return paced(input, init, url);
+    if (url.indexOf('/api/trade2/fetch/') < 0) return nativeFetch(input, init);
+    const p = pacing() ? paced(input, init, url) : nativeFetch(input, init);
+    return isToken(url) ? p.then(tap) : p;
   };
   async function paced(input, init, url) {
     const signal = (init && init.signal) || (input && input.signal) || null;
@@ -548,6 +566,7 @@
     while (colorOf.size > 2000) colorOf.delete(colorOf.keys().next().value);
     const resultId = 'result_pmf' + (++seq) + Math.random().toString(36).slice(2, 7);
     store.commit('addSearchResult', { localId: act.localId, resultId, id: act.id, result: ids, items, total: ids.length });
+    tell(entries);
     try { site().notify(ids.length); } catch (x) { /* no sound */ }
     store.commit('incrementActiveUnreadHits');
     paintSoon();
@@ -977,7 +996,8 @@
   }, 1000);
   new MutationObserver(() => { if (colorOf.size) paintSoon(); }).observe(document.documentElement, { childList: true, subtree: true });
 
-  window.__pmfLive = { launch, open, stop, sync, status, elsewhere, stopElsewhere, liveId, cachedLiveId, same, uncap, price };
+  const onListings = f => { if (typeof f === 'function') heard.push(f); };
+  window.__pmfLive = { launch, open, stop, sync, status, elsewhere, stopElsewhere, liveId, cachedLiveId, same, uncap, price, worth, onListings };
 
   (function wait(n) {
     const el = document.querySelector('#trade');
