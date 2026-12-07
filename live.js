@@ -26,7 +26,29 @@
   let pending = null; // folder key while a launch computes its ids
   const socks = new Map(); // bookmark key -> { ws, tries, timer, s: 'wait' | 'on' | 'off' }
   const colorOf = new Map(); // item id -> palette index
-  let store = null, root = null, seq = 0, paintTick = 0, emitTick = 0;
+  let store = null, root = null, siteApp = null, seq = 0, paintTick = 0, emitTick = 0;
+  // the site's trade component (notify, debug): the app's root until the site update of 2026-12-07, now a child of
+  // it, and it may be mounted again later
+  function findSite(app) {
+    let hit = null;
+    (function walk(v, d) {
+      if (!v || hit || d > 400) return;
+      if (v.component) {
+        const c = v.component;
+        try { if (c.proxy && typeof c.proxy.notify === 'function' && 'debug' in c.proxy) { hit = c.proxy; return; } } catch (e) { /* not it */ }
+        walk(c.subTree, d + 1);
+        return;
+      }
+      if (Array.isArray(v.children)) for (const x of v.children) { walk(x, d + 1); if (hit) return; }
+      if (v.suspense) walk(v.suspense.activeBranch, d + 1);
+    })(app && app._container && app._container._vnode, 0);
+    return hit;
+  }
+  function site() {
+    if (root && !(root.$ && root.$.isUnmounted)) return root;
+    root = siteApp ? findSite(siteApp) : null;
+    return root;
+  }
 
   const emit = () => document.dispatchEvent(new Event('pmf-live'));
   const emitSoon = () => { if (!emitTick) emitTick = setTimeout(() => { emitTick = 0; emit(); }, 50); };
@@ -446,7 +468,7 @@
       if (!obj(d)) return;
       if (d.auth) { s.tries = 0; s.s = 'on'; emitSoon(); }
       // as the page does for its own live socket: from now on its Travel to Hideout clicks carry the click's details
-      if (d.debug && root) root.debug = true;
+      if (d.debug && site()) root.debug = true;
       if (d.count > 0 && typeof d.result === 'string') hit(e, d);
     };
     ws.onclose = ev => {
@@ -526,7 +548,7 @@
     while (colorOf.size > 2000) colorOf.delete(colorOf.keys().next().value);
     const resultId = 'result_pmf' + (++seq) + Math.random().toString(36).slice(2, 7);
     store.commit('addSearchResult', { localId: act.localId, resultId, id: act.id, result: ids, items, total: ids.length });
-    try { root.notify(ids.length); } catch (x) { /* no sound */ }
+    try { site().notify(ids.length); } catch (x) { /* no sound */ }
     store.commit('incrementActiveUnreadHits');
     paintSoon();
   }
@@ -963,7 +985,9 @@
     const inst = el && el._vnode && el._vnode.component;
     if (app && inst && inst.proxy) {
       store = app.config.globalProperties.$store;
-      root = inst.proxy.$root || inst.proxy;
+      siteApp = app;
+      const top = inst.proxy.$root || inst.proxy;
+      root = findSite(app) || (typeof top.notify === 'function' ? top : null);
       if (typeof store.subscribe === 'function') store.subscribe(onMutation);
       resume();
       return;

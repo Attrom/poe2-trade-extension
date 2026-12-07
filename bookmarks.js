@@ -955,7 +955,8 @@
     const root = document.querySelector('#trade');
     const app = root && root.__vue_app__;
     const inst = root && root._vnode && root._vnode.component;
-    const st = inst && inst.proxy && inst.proxy.static_;
+    // the site's static data: on the root component until the site update of 2026-12-07, now provided by the app
+    const st = (inst && inst.proxy && inst.proxy.static_) || (app && app._context && app._context.provides && app._context.provides.static_);
     if (!app || !st) return false;
     store = app.config.globalProperties.$store;
     findLabels((st.__v_raw || st).propertyFilters);
