@@ -203,7 +203,7 @@
     if (!obj(q.filters.trade_filters)) q.filters.trade_filters = {};
     const tf = q.filters.trade_filters;
     if (!obj(tf.filters)) tf.filters = {};
-    if (tf.disabled) tf.disabled = false;
+    tf.disabled = false; // said outright: left out, the site shows the group as the user last left it (often off)
     const old = obj(tf.filters.price) ? tf.filters.price : {};
     const opt = Object.prototype.hasOwnProperty.call(UNITS, u) ? UNITS[u] : 'divine';
     const kind = (old.option == null ? null : old.option) === opt;
