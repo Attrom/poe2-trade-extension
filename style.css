@@ -136,6 +136,20 @@ html.pmf-band-on body { padding-top: 36px; }
 .pmf-bm-league:hover { color: #e2c48a; border-color: #6b5a3e; }
 .pmf-bm-league option { color: #c8c8c8; background: #1e1e1e; }
 .pmf-bm-list { flex: 1; overflow-y: auto; }
+/* the panel's scroll bars: a dark groove with a bronze handle (the standard properties are reset to auto, else they
+   would switch these styles off) */
+.pmf-bm-list, .pmf-pick-list, .pmf-pop { scrollbar-width: auto; scrollbar-color: auto; }
+.pmf-bm-list::-webkit-scrollbar, .pmf-pick-list::-webkit-scrollbar, .pmf-pop::-webkit-scrollbar { width: 10px; }
+.pmf-bm-list::-webkit-scrollbar-track, .pmf-pick-list::-webkit-scrollbar-track, .pmf-pop::-webkit-scrollbar-track { background: #0b0b0b; border-left: 1px solid #262626; box-shadow: inset 0 0 4px rgba(0, 0, 0, .9); }
+.pmf-bm-list::-webkit-scrollbar-thumb, .pmf-pick-list::-webkit-scrollbar-thumb, .pmf-pop::-webkit-scrollbar-thumb {
+  min-height: 32px; border: 1px solid #5c4c34; border-radius: 2px;
+  background: linear-gradient(90deg, #2a2219 0%, #4a3d28 45%, #3a3022 100%);
+  box-shadow: inset 0 1px 0 rgba(226, 196, 138, .18), inset 0 -1px 0 rgba(0, 0, 0, .5);
+}
+.pmf-bm-list::-webkit-scrollbar-thumb:hover, .pmf-pick-list::-webkit-scrollbar-thumb:hover, .pmf-pop::-webkit-scrollbar-thumb:hover { border-color: #8a7656; background: linear-gradient(90deg, #33291d 0%, #5c4c34 45%, #45392a 100%); }
+.pmf-bm-list::-webkit-scrollbar-thumb:active, .pmf-pick-list::-webkit-scrollbar-thumb:active, .pmf-pop::-webkit-scrollbar-thumb:active { border-color: #e2c48a; }
+.pmf-bm-list::-webkit-scrollbar-button, .pmf-pick-list::-webkit-scrollbar-button, .pmf-pop::-webkit-scrollbar-button { display: none; }
+.pmf-bm-list::-webkit-scrollbar-corner, .pmf-pick-list::-webkit-scrollbar-corner, .pmf-pop::-webkit-scrollbar-corner { background: transparent; }
 .pmf-bm-fhead {
   display: flex;
   align-items: center;
