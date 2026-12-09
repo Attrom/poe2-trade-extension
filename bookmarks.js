@@ -374,7 +374,8 @@
     };
     allCb.addEventListener('change', () => { for (const f of data.folders) setTree(f, allCb.checked); sync(); });
     const foot = el('div', 'pmf-bm-foot');
-    foot.append(go, tip(button('Cancel', '', closeExport), 'Back to the bookmarks'));
+    foot.append(go, tip(button('Cancel', '', closeExport), 'Back to the bookmarks'),
+      tip(button('Export price points data', 'pmf-bm-prices', () => { exportPrices(); closeExport(); }), 'Save every price check (name, price, league, date and time) to a file'));
     const box = el('div', 'pmf-bm-pick');
     box.append(rows, foot);
     panel.append(box);
@@ -493,7 +494,7 @@
     });
   }
   // the price log: every price check with a price, kept for good by the background script (bridge.js); the
-  // Prices button saves it all to a file. A record: { t: when (ms), n: bookmark name, lg: league, a: price in
+  // Export view's "Export price points data" button saves it all to a file. A record: { t: when (ms), n: bookmark name, lg: league, a: price in
   // currency c (as shown), c, d: the same in divines (null when it couldn't be valued) }
   const r4 = v => (v > 0 ? Math.round(v * 1e4) / 1e4 : null);
   function logPrice(name, lg, pc) {
@@ -846,8 +847,7 @@
       hideTip();
     });
     window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; showSw(); hideTip(); } });
-    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file,
-      tip(button('Prices', '', exportPrices), 'Save every price check (name, price, league, date and time) to a file'), sw);
+    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, sw);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }

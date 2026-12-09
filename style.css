@@ -130,6 +130,8 @@ html.pmf-band-on body { padding-top: 36px; }
 .pmf-bm-btn:hover:not(:disabled) { color: #e2c48a; border-color: #6b5a3e; }
 .pmf-bm-btn:disabled { opacity: .35; cursor: default; }
 .pmf-bm-main { color: #e2c48a; }
+.pmf-bm-btn.pmf-bm-prices { color: #8fb8d8; border-color: #34495c; background: #18202a; }
+.pmf-bm-btn.pmf-bm-prices:hover { color: #bcd8ee; border-color: #52728f; }
 .pmf-bm-league { margin-left: auto; min-width: 0; max-width: 170px; font: inherit; font-size: 15px; color: #a38d6d; background: #1e1e1e; border: 1px solid #3a3a3a; padding: 2px 4px; cursor: pointer; }
 .pmf-bm-league:hover { color: #e2c48a; border-color: #6b5a3e; }
 .pmf-bm-league option { color: #c8c8c8; background: #1e1e1e; }
