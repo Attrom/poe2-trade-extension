@@ -153,6 +153,14 @@ html.pmf-band-on body { padding-top: 36px; }
 .pmf-ico { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .pmf-bm-fname, .pmf-bm-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pmf-bm-count { color: #666; font-size: 13px; }
+.pmf-bm-ago { color: #666; font-size: 13px; white-space: nowrap; }
+.pmf-bm-btn.pmf-bm-sweep { display: inline-flex; align-items: center; padding: 0 2px; color: #8a7656; background: none; border-color: transparent; }
+.pmf-bm-btn.pmf-bm-sweep .pmf-ico { width: 18px; height: 18px; }
+.pmf-bm-btn.pmf-bm-sweep:hover:not(:disabled) { color: #e2c48a; border-color: transparent; }
+.pmf-bm-btn.pmf-bm-sweep.pmf-on { color: #e2c48a; }
+.pmf-bm-sweep.pmf-on .pmf-ico { animation: pmf-spin 1.4s linear infinite; }
+@keyframes pmf-spin { to { transform: rotate(360deg); } }
+.pmf-bm-btn.pmf-bm-sweep:disabled { opacity: .25; }
 .pmf-bm-item { display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px calc(32px + var(--d, 0) * 22px); user-select: none; }
 .pmf-bm-item, .pmf-bm-fhead { position: relative; min-height: 24px; }
 .pmf-bm-title, .pmf-bm-title:hover { color: #c8c8c8; text-decoration: none; }

@@ -464,17 +464,20 @@
   }
 
   /* ---------- price check ---------- */
+  // a bookmark's price check; the promise tells how it went: 'ok', { wait: ms } (refused, try again later), 'err',
+  // or null (nothing checked)
   function checkPrice(k) {
-    const b = byKey(k), L = liveApi();
-    if (!b || b.type !== 'search' || !L || !L.price || (checks.get(k) || {}).run) return;
+    const b = byKey(k), L = liveApi(), busy = checks.get(k);
+    if (busy && busy.run) return busy.done;
+    if (!b || b.type !== 'search' || !L || !L.price) return Promise.resolve(null);
     const id = b.id, lg = liveLg(b), mark = { run: true };
     checks.set(k, mark);
     refresh();
-    L.price(id, lg, leagues.map(l => l.id)).then(res => {
-      if (checks.get(k) !== mark) return;
+    const done = res => {
+      if (checks.get(k) !== mark) return null;
       checks.delete(k);
       const o = byKey(k);
-      if (!o || o.id !== id) { refresh(); return; } // removed, or now another search
+      if (!o || o.id !== id) { refresh(); return null; } // removed, or now another search
       if (res && !res.wait && !res.err) {
         const pc = cleanPc({ d: res.d, e: res.e, n: res.n, f: res.f, l: res.l, a: res.a, c: res.c, x: res.x, t: Date.now() });
         if (pc) {
@@ -484,15 +487,55 @@
           snap(); // not an undo step
           save();
           refresh();
-          return;
+          return 'ok';
         }
       }
       const fail = { msg: res && res.wait > 0 ? waitText(res.wait) : '!' };
       checks.set(k, fail);
       refresh();
       setTimeout(() => { if (checks.get(k) === fail) { checks.delete(k); refresh(); } }, 3000);
-    });
+      return res && res.wait > 0 ? { wait: res.wait } : 'err';
+    };
+    mark.done = Promise.resolve().then(() => L.price(id, lg, leagues.map(l => l.id))).then(done, () => done(null));
+    return mark.done;
   }
+  // a folder's refresh button: the prices of its searches (its subfolders' too), one at a time, with 20 s between
+  // checks; a check refused for the search limits is tried again after its wait. Pressed again, it stops.
+  const SWEEP_GAP = 20000;
+  const sweeps = new Map(); // folder key -> { stop, wake } while it runs (this tab only)
+  function toggleSweep(fk) {
+    const run = sweeps.get(fk);
+    if (run) { run.stop = true; if (run.wake) run.wake(); sweeps.delete(fk); refresh(); return; }
+    const f = byKey(fk);
+    const keys = isFolder(f) ? liveItems(f).map(b => b.k) : [];
+    if (!keys.length) return;
+    const me = { stop: false, wake: null };
+    sweeps.set(fk, me);
+    refresh();
+    const pause = ms => new Promise(r => { const t = setTimeout(r, ms); me.wake = () => { clearTimeout(t); r(); }; });
+    (async () => {
+      let checked = false;
+      for (const k of keys) {
+        if (checked) await pause(SWEEP_GAP);
+        if (me.stop) break;
+        for (let tries = 0; ; tries++) {
+          const res = await checkPrice(k);
+          checked = res !== null;
+          if (me.stop || !(res && res.wait > 0) || tries >= 2) break;
+          await pause(Math.max(res.wait, SWEEP_GAP));
+          if (me.stop) break;
+        }
+        if (me.stop) break;
+      }
+      if (sweeps.get(fk) === me) { sweeps.delete(fk); refresh(); }
+    })();
+  }
+  // how old a folder's prices are: since its oldest check (none while a search in it has never been checked)
+  function folderAge(f) {
+    const s = liveItems(f);
+    return s.length && s.every(b => b.pc && b.pc.t > 0) ? Math.min(...s.map(b => b.pc.t)) : 0;
+  }
+  const agoText = t => (Date.now() - t < 60000 ? 'now' : ago(t) + ' ago');
   // the price log: every price check with a price, kept for good by the background script (bridge.js); the
   // Export view's "Export price points data" button saves it all to a file. A record: { t: when (ms), n: bookmark name, lg: league, a: price in
   // currency c (as shown), c, d: the same in divines (null when it couldn't be valued) }
@@ -579,6 +622,7 @@
     upd: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M9.2 8h5.6', 'M12.8 6l2 2-2 2', 'M14.8 12.3H9.2', 'M11.2 10.3l-2 2 2 2'], // bookmark with swap arrows: replace it
     add: ['M6.5 3.5h11v17l-5.5-4-5.5 4z', 'M12 7.5v6M9 10.5h6'], // bookmark with a plus
     sub: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z', 'M12 10.5v6M9 13.5h6'], // folder with a plus
+    refresh: ['M19 12a7 7 0 1 1-2.05-4.95', 'M19.2 4.6v3.9h-3.9'], // round arrow: check the folder's prices again
   };
   function svgIcon(name) {
     const svg = document.createElementNS(NS, 'svg');
@@ -882,7 +926,14 @@
       running ? 'Stop the multi live search' : 'Live search everything in this folder, in a new tab');
     bolt.append(liveIcon());
     bolt.disabled = !running && !liveItems(f).length;
-    fh.append(caret, el('span', 'pmf-bm-fname', f.n), el('span', 'pmf-bm-count', String(bookmarksIn(f).length)), bolt);
+    const sweeping = sweeps.has(f.k), age = folderAge(f);
+    const ageEl = el('span', 'pmf-bm-ago', age ? agoText(age) : '');
+    if (age) ageEl.dataset.t = String(age);
+    const sweep = tip(button('', 'pmf-bm-sweep' + (sweeping ? ' pmf-on' : ''), () => toggleSweep(f.k)),
+      sweeping ? 'Stop checking prices' : 'Check the prices of everything in this folder, one every 20 s');
+    sweep.append(svgIcon('refresh'));
+    sweep.disabled = !sweeping && !liveItems(f).length;
+    fh.append(caret, el('span', 'pmf-bm-fname', f.n), ageEl, sweep, bolt);
     const acts = el('span', 'pmf-bm-acts');
     const add = act('add', 'Save the search on the page here', () => addCurrent(f.k));
     add.disabled = saveBtn.disabled;
@@ -1010,6 +1061,9 @@
     document.addEventListener('pmf-live-sync', syncLive);
     document.addEventListener('pmf-live', refresh);
     document.addEventListener('keydown', onKey, true);
+    setInterval(() => {
+      for (const e of document.querySelectorAll('.pmf-bm-ago[data-t]')) { const s = agoText(Number(e.dataset.t)); if (e.textContent !== s) e.textContent = s; }
+    }, 20000);
     window.__pmfBookmarks = { curIcon, num }; // for the live band (band.js)
     return true;
   }
