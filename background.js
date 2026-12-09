@@ -60,6 +60,20 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     });
   }));
 });
+// the panel's Clear: the whole price log goes (after any append still waiting)
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.q !== 'pmf-price-clear' || !sender || !sender.tab) return;
+  priceQueue = priceQueue.then(() => new Promise(done => {
+    const end = ok => { done(); reply(ok); };
+    chrome.storage.local.get(null, all => {
+      if (chrome.runtime.lastError || !all) { end(false); return; }
+      const keys = Object.keys(all).filter(k => k.indexOf(PRICES) === 0);
+      if (!keys.length) { end(true); return; }
+      chrome.storage.local.remove(keys, () => end(!chrome.runtime.lastError));
+    });
+  }));
+  return true;
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || (msg.q !== 'pmf-rate' && msg.q !== 'pmf-values') || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;

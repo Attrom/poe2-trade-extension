@@ -69,6 +69,11 @@
       });
     } catch (e) { /* cut off */ }
   });
+  document.addEventListener('pmf-prices-clear', () => {
+    const answer = ok => document.dispatchEvent(new CustomEvent('pmf-prices-cleared', { detail: JSON.stringify(ok === true) }));
+    if (!alive()) { answer(false); return; }
+    try { chrome.runtime.sendMessage({ q: 'pmf-price-clear' }, ok => { void chrome.runtime.lastError; answer(ok); }); } catch (e) { answer(false); }
+  });
   // a live search in a new tab behind this one (live.js)
   document.addEventListener('pmf-tab-req', ev => {
     let d = null;

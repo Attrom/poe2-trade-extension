@@ -375,13 +375,36 @@
     allCb.addEventListener('change', () => { for (const f of data.folders) setTree(f, allCb.checked); sync(); });
     const foot = el('div', 'pmf-bm-foot');
     foot.append(go, tip(button('Cancel', '', closeExport), 'Back to the bookmarks'),
-      tip(button('Export price points data', 'pmf-bm-prices', () => { exportPrices(); closeExport(); }), 'Save every price check (name, price, league, date and time) to a file'));
+      tip(button('Export price points data', 'pmf-bm-prices', () => { exportPrices(); closeExport(); }), 'Save every price check (name, price, league, date and time) to a file'),
+      clearBtn());
     const box = el('div', 'pmf-bm-pick');
     box.append(rows, foot);
     panel.append(box);
     panel.classList.add('pmf-picking');
     pick = { box };
     sync();
+  }
+  // deletes the whole price log; it can't be undone, so it takes a second click within 4 s ("Sure?")
+  function clearBtn() {
+    let armed = 0;
+    const b = tip(button('Clear', 'pmf-bm-pclear', () => {
+      if (!armed) {
+        b.textContent = 'Sure?';
+        b.classList.add('pmf-sure');
+        armed = setTimeout(() => { armed = 0; b.textContent = 'Clear'; b.classList.remove('pmf-sure'); }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = 0;
+      b.classList.remove('pmf-sure');
+      b.disabled = true;
+      clearPrices(ok => {
+        b.disabled = false;
+        b.textContent = ok ? 'Cleared' : 'Failed';
+        setTimeout(() => { if (!armed) b.textContent = 'Clear'; }, 1500);
+      });
+    }), 'Delete every saved price check (click twice)');
+    return b;
   }
   function closeExport() {
     if (!pick) return;
@@ -572,6 +595,19 @@
     document.addEventListener('pmf-prices', got);
     setTimeout(() => document.removeEventListener('pmf-prices', got), 10000);
     document.dispatchEvent(new Event('pmf-prices-req'));
+  }
+  function clearPrices(cb) {
+    let timer = 0;
+    const got = ev => {
+      document.removeEventListener('pmf-prices-cleared', got);
+      clearTimeout(timer);
+      let ok = false;
+      try { ok = JSON.parse(ev.detail) === true; } catch (e) { /* not cleared */ }
+      cb(ok);
+    };
+    document.addEventListener('pmf-prices-cleared', got);
+    timer = setTimeout(() => { document.removeEventListener('pmf-prices-cleared', got); cb(false); }, 5000);
+    document.dispatchEvent(new Event('pmf-prices-clear'));
   }
   const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
   const short = v => String(v >= 1000 ? Math.round(v) : Math.round(v * 100) / 100 || 0.01); // 2 decimals at most
