@@ -439,18 +439,16 @@
   }
 
   /* ---------- "~" (word-order-free match) pre-typed in search boxes ---------- */
+  // a box opens with only "~" in it: the item search's current name (which the site puts there) is cleared
   function onFocusTilde(ev) {
     const input = ev.target;
     if (!(input instanceof HTMLInputElement) || !input.classList.contains('multiselect__input') || !input.closest('#trade')) return;
     // after the multiselect has set up its search text on open
     setTimeout(() => {
-      const v = input.value;
-      if (document.activeElement !== input || v.startsWith('~')) return;
-      // item search opens with the current item name selected: keep it selected after the "~"
-      const all = v !== '' && input.selectionStart === 0 && input.selectionEnd === v.length;
-      input.value = '~' + v;
+      if (document.activeElement !== input || input.value === '~') return;
+      input.value = '~';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      if (all) input.setSelectionRange(1, input.value.length);
+      input.setSelectionRange(1, 1);
     }, 0);
   }
 
