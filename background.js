@@ -34,6 +34,33 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   });
 });
 
+// the price log: every bookmark price check, kept for good in chrome.storage.local, one key per month (UTC):
+// pmf.prices.YYYY-MM = [{ t, n, lg, a, c, d }] (see bookmarks.js logPrice). Appends run one after another here,
+// so checks from several tabs can't overwrite each other.
+const PRICES = 'pmf.prices.';
+let priceQueue = Promise.resolve();
+function priceRecord(r) {
+  if (!r || typeof r !== 'object') return null;
+  const t = Number(r.t), a = Number(r.a), d = r.d == null ? null : Number(r.d);
+  if (!(t > 1e12) || t > Date.now() + 86400000 || !(a > 0) || a >= 1e9 || (d !== null && !(d > 0 && d < 1e9))) return null;
+  if (typeof r.n !== 'string' || !r.n || r.n.length > 200 || typeof r.lg !== 'string' || !r.lg || r.lg.length > 80) return null;
+  if (typeof r.c !== 'string' || !/^[a-z0-9-]{1,60}$/.test(r.c)) return null;
+  return { t, n: r.n, lg: r.lg, a, c: r.c, d };
+}
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.q !== 'pmf-price-log' || !sender || !sender.tab) return;
+  const r = priceRecord(msg.r);
+  if (!r) return;
+  const day = new Date(r.t), key = PRICES + day.getUTCFullYear() + '-' + String(day.getUTCMonth() + 1).padStart(2, '0');
+  priceQueue = priceQueue.then(() => new Promise(done => {
+    chrome.storage.local.get(key, got => {
+      const list = !chrome.runtime.lastError && got && Array.isArray(got[key]) ? got[key] : [];
+      list.push(r);
+      chrome.storage.local.set({ [key]: list }, () => { void chrome.runtime.lastError; done(); });
+    });
+  }));
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || (msg.q !== 'pmf-rate' && msg.q !== 'pmf-values') || typeof msg.lg !== 'string' || !msg.lg || msg.lg.length > 80) return;
   let p = inflight.get(msg.lg);

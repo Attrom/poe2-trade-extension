@@ -466,10 +466,10 @@
   function checkPrice(k) {
     const b = byKey(k), L = liveApi();
     if (!b || b.type !== 'search' || !L || !L.price || (checks.get(k) || {}).run) return;
-    const id = b.id, mark = { run: true };
+    const id = b.id, lg = liveLg(b), mark = { run: true };
     checks.set(k, mark);
     refresh();
-    L.price(id, liveLg(b), leagues.map(l => l.id)).then(res => {
+    L.price(id, lg, leagues.map(l => l.id)).then(res => {
       if (checks.get(k) !== mark) return;
       checks.delete(k);
       const o = byKey(k);
@@ -478,6 +478,7 @@
         const pc = cleanPc({ d: res.d, e: res.e, n: res.n, f: res.f, l: res.l, a: res.a, c: res.c, x: res.x, t: Date.now() });
         if (pc) {
           o.pc = pc;
+          logPrice(o.t, lg, pc);
           if (!o.ic && okIcon(res.ic)) o.ic = res.ic;
           snap(); // not an undo step
           save();
@@ -490,6 +491,43 @@
       refresh();
       setTimeout(() => { if (checks.get(k) === fail) { checks.delete(k); refresh(); } }, 3000);
     });
+  }
+  // the price log: every price check with a price, kept for good by the background script (bridge.js); the
+  // Prices button saves it all to a file. A record: { t: when (ms), n: bookmark name, lg: league, a: price in
+  // currency c (as shown), c, d: the same in divines (null when it couldn't be valued) }
+  const r4 = v => (v > 0 ? Math.round(v * 1e4) / 1e4 : null);
+  function logPrice(name, lg, pc) {
+    if (!pc.n) return; // no listings, no price
+    let a = pc.a, c = pc.c;
+    if (!(a > 0 && c)) { const ex = pc.d < 1 && pc.e > 0; a = ex ? pc.e : pc.d; c = ex ? 'exalted' : 'divine'; }
+    if (!(a > 0)) return;
+    let league = String(lg);
+    try { league = decodeURIComponent(league); } catch (e) { /* as it is */ }
+    const r = { t: pc.t, n: String(name).slice(0, 200), lg: league.slice(0, 80), a: r4(a), c, d: r4(pc.d) };
+    document.dispatchEvent(new CustomEvent('pmf-price-log', { detail: JSON.stringify(r) }));
+  }
+  function exportPrices() {
+    const got = ev => {
+      document.removeEventListener('pmf-prices', got);
+      let recs = [];
+      try { recs = JSON.parse(ev.detail); } catch (e) { return; }
+      if (!Array.isArray(recs)) return;
+      const pad = v => String(v).padStart(2, '0');
+      const when = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+      const cell = v => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const rows = [['date', 'name', 'league', 'price', 'currency', 'divines']]
+        .concat(recs.filter(r => r && r.t > 0).sort((x, y) => x.t - y.t).map(r => [when(r.t), r.n, r.lg, r.a, r.c, r.d]));
+      const a = el('a');
+      a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
+      a.download = 'poe2-price-checks.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    document.addEventListener('pmf-prices', got);
+    setTimeout(() => document.removeEventListener('pmf-prices', got), 10000);
+    document.dispatchEvent(new Event('pmf-prices-req'));
   }
   const waitText = ms => { const s = Math.ceil(ms / 1000); return s < 120 ? s + 's' : Math.ceil(s / 60) + 'm'; };
   const short = v => String(v >= 1000 ? Math.round(v) : Math.round(v * 100) / 100 || 0.01); // 2 decimals at most
@@ -808,7 +846,8 @@
       hideTip();
     });
     window.addEventListener('storage', ev => { if (ev.key === TIPS_OFF) { tipsOff = ev.newValue === '1'; showSw(); hideTip(); } });
-    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file, sw);
+    foot.append(tip(button('Export', '', openExport), 'Choose folders and save them to a file'), tip(button('Import', '', () => file.click()), 'Add bookmarks from a file'), file,
+      tip(button('Prices', '', exportPrices), 'Save every price check (name, price, league, date and time) to a file'), sw);
     panel.append(head, list, foot);
     document.body.appendChild(panel);
   }

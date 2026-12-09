@@ -51,6 +51,24 @@
         !(Number(de.getAttribute('data-pmf-hold')) > Date.now()));
     });
   } catch (e) { /* cut off */ }
+  // the price log (bookmarks.js): each price check goes to the background script, which appends it; Prices reads it
+  document.addEventListener('pmf-price-log', ev => {
+    if (!alive()) return;
+    let r = null;
+    try { r = JSON.parse(ev.detail); } catch (e) { return; }
+    try { chrome.runtime.sendMessage({ q: 'pmf-price-log', r }, () => void chrome.runtime.lastError); } catch (e) { /* cut off */ }
+  });
+  document.addEventListener('pmf-prices-req', () => {
+    if (!alive()) return;
+    try {
+      chrome.storage.local.get(null, all => {
+        if (chrome.runtime.lastError || !all) return;
+        const out = [];
+        for (const k of Object.keys(all).filter(x => x.indexOf('pmf.prices.') === 0).sort()) if (Array.isArray(all[k])) out.push(...all[k]);
+        document.dispatchEvent(new CustomEvent('pmf-prices', { detail: JSON.stringify(out) }));
+      });
+    } catch (e) { /* cut off */ }
+  });
   // a live search in a new tab behind this one (live.js)
   document.addEventListener('pmf-tab-req', ev => {
     let d = null;
