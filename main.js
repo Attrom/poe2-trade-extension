@@ -175,9 +175,11 @@
     if (t.closest('.search-select')) { updateItems(); syncItemOptions(); }
   }
 
-  /* ---------- item search: normal bases of the selected category, highest required level first ---------- */
+  /* ---------- item search: normal bases of the selected category, highest required level first (gems: by name) ---------- */
   const ITEMS_ID = GROUP_PREFIX + 'items';
   let items = null, itemsGroup = null, lastItemsKey;
+  const GEM_KINDS = { gem: 'asm', 'gem.activegem': 'a', 'gem.supportgem': 's', 'gem.metagem': 'm' };
+  const GEM_LABELS = { gem: 'All Gems', 'gem.activegem': 'Skill Gems', 'gem.supportgem': 'Support Gems', 'gem.metagem': 'Meta Gems' };
 
   function updateItems() {
     if (!items) return;
@@ -186,7 +188,21 @@
     lastItemsKey = cat;
     for (let i = items.length - 1; i >= 0; i--) if (items[i].id === ITEMS_ID) items.splice(i, 1);
     itemsGroup = null;
-    if (cat) {
+    const gk = GEM_KINDS[cat];
+    if (gk) {
+      // gem categories: the site's gems of that kind (skill / support / meta), by name; uncut gems have no kind
+      const seen = new Set(), entries = [];
+      for (const g of items) if (g.id === 'gem') for (const e of g.entries) {
+        const k = DATA.G && DATA.G[e.type];
+        if (!k || seen.has(e.type) || ![...k].some(c => gk.includes(c))) continue;
+        seen.add(e.type); entries.push(e);
+      }
+      entries.sort((a, b) => (a.text || a.type).localeCompare(b.text || b.type));
+      if (entries.length) {
+        itemsGroup = { id: ITEMS_ID, label: GEM_LABELS[cat], entries };
+        items.unshift(itemsGroup);
+      }
+    } else if (cat) {
       const inCat = PARENTS[cat] || (k => k === cat);
       const seen = new Set(), entries = [];
       for (const g of items) for (const e of g.entries) {
